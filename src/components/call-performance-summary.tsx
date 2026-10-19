@@ -110,182 +110,184 @@ export function CallPerformanceSummary({
 
             const normalizeStr = (s?: string) => (s ?? "").toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
 
-            // SEQUENTIAL FETCH: Process each user one by one to prevent timeouts
-            for (const uid of targetUserIds) {
-                const profile = userProfiles[uid];
-                const meta = USER_DATA_MAP[uid];
-                const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
-                const pmrCode = profile?.code || meta?.code || "PMR";
-
-                let pmrManagerName = "Unassigned";
-                const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
-                const hManager = managers.find(m => m.uid === mId);
-                pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
-
-                // Fetch data for this specific user
-                const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
-                    getDocs(query(
-                        collection(db!, "coverageEntries"), 
-                        where("userId", "==", uid),
-                        where("coverageDate", ">=", queryStart), 
-                        where("coverageDate", "<=", queryEnd), 
-                        limit(3000)
-                    )),
-                    getDocs(query(
-                        collection(db!, "nonCallDays"), 
-                        where("userId", "==", uid),
-                        where("date", ">=", queryStart), 
-                        where("date", "<=", queryEnd), 
-                        limit(500)
-                    )),
-                    getDocs(query(
-                        collection(db!, "plans"), 
-                        where("userId", "==", uid),
-                        where("plannedDate", ">=", queryStart), 
-                        where("plannedDate", "<=", queryEnd), 
-                        limit(3000)
-                    )),
-                    getDocs(query(collection(db!, "doctors"), where("userId", "==", uid), limit(1500)))
-                ]);
-
-                const uEntriesAll = entriesSnap.docs.map(d => d.data() as CoverageEntry);
-                const uNCDsAll = ncdSnap.docs.map(d => d.data() as NonCallDay);
-                const uPlansAll = plansSnap.docs.map(d => d.data() as Plan);
-                const uDoctors = doctorsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Doctor));
-
-                const normalizedMaster = uDoctors.map(d => ({
-                    ...d,
-                    fullName: `${d.firstName || ""} ${d.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' '),
-                    normalizedSpec: normalizeStr(d.specialty),
-                    normalizedClinic: normalizeStr(d.clinic)
-                }));
-
-                // --- 1. PROCESS PERFORMANCE SHEET (Selected Month) ---
-                const uEntries = uEntriesAll.filter(e => {
-                    const d = parseAnyDate(e.coverageDate || e.submittedAt);
-                    return d && d >= monthStart && d <= monthEnd;
-                });
+            // BALANCED BATCHING: Process 5 users at a time to maximize performance while keeping memory stable
+            const CHUNK_SIZE = 5;
+            for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
+                const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
                 
-                const uNCDs = uNCDsAll.filter(n => {
-                    const d = parseAnyDate(n.date);
-                    return d && d >= monthStart && d <= monthEnd;
-                });
+                await Promise.all(chunk.map(async (uid) => {
+                    const profile = userProfiles[uid];
+                    const meta = USER_DATA_MAP[uid];
+                    const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
+                    const pmrCode = profile?.code || meta?.code || "PMR";
 
-                const uPlans = uPlansAll.filter(p => {
-                    const d = parseAnyDate(p.plannedDate);
-                    return d && d >= monthStart && d <= monthEnd;
-                });
+                    let pmrManagerName = "Unassigned";
+                    const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
+                    const hManager = managers.find(m => m.uid === mId);
+                    pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
 
-                const planLookup = new Map<string, string>();
-                uPlans.forEach(p => {
-                    const d = parseAnyDate(p.plannedDate);
-                    if (d && isValid(d)) {
-                        const key = `${format(d, 'yyyy-MM-dd')}|${(p.doctorFirstName || "").toLowerCase().trim()}|${(p.doctorLastName || "").toLowerCase().trim()}`;
-                        if (!planLookup.has(key) || p.callType === 'planned') {
-                            planLookup.set(key, p.callType || 'planned');
-                        }
-                    }
-                });
+                    // Fetch data for this specific user
+                    const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
+                        getDocs(query(
+                            collection(db!, "coverageEntries"), 
+                            where("userId", "==", uid),
+                            where("coverageDate", ">=", queryStart), 
+                            where("coverageDate", "<=", queryEnd), 
+                            limit(3000)
+                        )),
+                        getDocs(query(
+                            collection(db!, "nonCallDays"), 
+                            where("userId", "==", uid),
+                            where("date", ">=", queryStart), 
+                            where("date", "<=", queryEnd), 
+                            limit(500)
+                        )),
+                        getDocs(query(
+                            collection(db!, "plans"), 
+                            where("userId", "==", uid),
+                            where("plannedDate", ">=", queryStart), 
+                            where("plannedDate", "<=", queryEnd), 
+                            limit(3000)
+                        )),
+                        getDocs(query(collection(db!, "doctors"), where("userId", "==", uid), limit(1500)))
+                    ]);
 
-                const uNcdMap = new Map<string, string>();
-                uNCDs.forEach(n => {
-                    if (n.status === 'approved' && n.date) {
-                        const d = parseAnyDate(n.date);
-                        if (d && isValid(d)) uNcdMap.set(format(d, 'yyyy-MM-dd'), n.dayType);
-                    }
-                });
+                    const uEntriesAll = entriesSnap.docs.map(d => d.data() as CoverageEntry);
+                    const uNCDsAll = ncdSnap.docs.map(d => d.data() as NonCallDay);
+                    const uPlansAll = plansSnap.docs.map(d => d.data() as Plan);
+                    const uDoctors = doctorsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Doctor));
 
-                const daysWithCalls = new Set<string>();
-                let plannedCalls = 0;
-                let unplannedCalls = 0;
-                const specialtyCountMap: Record<string, number> = {};
+                    const normalizedMaster = uDoctors.map(d => ({
+                        ...d,
+                        fullName: `${d.firstName || ""} ${d.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' '),
+                        normalizedSpec: normalizeStr(d.specialty),
+                        normalizedClinic: normalizeStr(d.clinic)
+                    }));
 
-                // Use the same robust grouping logic for 4X Concentration
-                const visitTrackingMap = new Map<string, number>(); // Map masterDoctorId -> Actual Visits
-                normalizedMaster.forEach(d => visitTrackingMap.set(d.id, 0));
-
-                uEntries.forEach(e => {
-                    const d = parseAnyDate(e.coverageDate || e.submittedAt);
-                    if (d && isValid(d)) {
-                        const dateStr = format(d, 'yyyy-MM-dd');
-                        daysWithCalls.add(dateStr);
-                        
-                        const entryName = `${e.firstName || ""} ${e.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
-                        const matchKey = `${dateStr}|${entryName}`;
-                        
-                        // We check the planLookup using exact text match since plans are tied to doctors
-                        const matchingPlanType = planLookup.get(matchKey);
-                        if (matchingPlanType === 'planned') plannedCalls++;
-                        else unplannedCalls++;
-
-                        const spec = (e.specialty || "Unspecified").trim();
-                        specialtyCountMap[spec] = (specialtyCountMap[spec] || 0) + 1;
-
-                        // MERGE VISITS FOR CONCENTRATION
-                        const entrySpec = normalizeStr(e.specialty);
-                        const entryClinic = normalizeStr(e.clinic);
-                        
-                        let matchedDoctorId = normalizedMaster.find(m => 
-                            m.fullName === entryName && m.normalizedSpec === entrySpec && m.normalizedClinic === entryClinic
-                        )?.id || normalizedMaster.find(m => m.fullName === entryName)?.id || 
-                        normalizedMaster.find(m => isSimilarString(m.fullName, entryName, 0.85))?.id;
-
-                        if (matchedDoctorId) {
-                            visitTrackingMap.set(matchedDoctorId, (visitTrackingMap.get(matchedDoctorId) || 0) + 1);
-                        }
-                    }
-                });
-
-                let activeDaysCount = 0;
-                daysWithCalls.forEach(dateStr => {
-                    const leaveType = uNcdMap.get(dateStr);
-                    if (leaveType === 'wholeday') activeDaysCount += 0;
-                    else if (leaveType === 'halfday-am' || leaveType === 'halfday-pm') activeDaysCount += 0.5;
-                    else activeDaysCount += 1.0;
-                });
-
-                const highFreqAchievedCount = Array.from(visitTrackingMap.values()).filter(count => count >= 4).length;
-                const uniqueDoctorsVisited = Array.from(visitTrackingMap.values()).filter(count => count > 0).length;
-
-                performanceRows.push({
-                    "District Manager": pmrManagerName,
-                    "Employee Code": pmrCode,
-                    "Representative": pmrName,
-                    "Planned Calls": plannedCalls,
-                    "Unplanned Calls": unplannedCalls,
-                    "Total Call Rate": uEntries.length,
-                    "Call Concentration (4X)": highFreqAchievedCount,
-                    "Call Reach": uniqueDoctorsVisited,
-                    "Active days": activeDaysCount
-                });
-
-                // --- 2. PROCESS TREND SHEET ---
-                trendMonths.forEach(m => {
-                    const count = uEntriesAll.filter(e => {
+                    // --- 1. PROCESS PERFORMANCE SHEET (Selected Month) ---
+                    const uEntries = uEntriesAll.filter(e => {
                         const d = parseAnyDate(e.coverageDate || e.submittedAt);
-                        return d && isValid(d) && isSameMonth(d, m);
-                    }).length;
+                        return d && d >= monthStart && d <= monthEnd;
+                    });
+                    
+                    const uNCDs = uNCDsAll.filter(n => {
+                        const d = parseAnyDate(n.date);
+                        return d && d >= monthStart && d <= monthEnd;
+                    });
 
-                    trendRows.push({
+                    const uPlans = uPlansAll.filter(p => {
+                        const d = parseAnyDate(p.plannedDate);
+                        return d && d >= monthStart && d <= monthEnd;
+                    });
+
+                    const planLookup = new Map<string, string>();
+                    uPlans.forEach(p => {
+                        const d = parseAnyDate(p.plannedDate);
+                        if (d && isValid(d)) {
+                            const key = `${format(d, 'yyyy-MM-dd')}|${(p.doctorFirstName || "").toLowerCase().trim()}|${(p.doctorLastName || "").toLowerCase().trim()}`;
+                            if (!planLookup.has(key) || p.callType === 'planned') {
+                                planLookup.set(key, p.callType || 'planned');
+                            }
+                        }
+                    });
+
+                    const uNcdMap = new Map<string, string>();
+                    uNCDs.forEach(n => {
+                        if (n.status === 'approved' && n.date) {
+                            const d = parseAnyDate(n.date);
+                            if (d && isValid(d)) uNcdMap.set(format(d, 'yyyy-MM-dd'), n.dayType);
+                        }
+                    });
+
+                    const daysWithCalls = new Set<string>();
+                    let plannedCalls = 0;
+                    let unplannedCalls = 0;
+                    const specialtyCountMap: Record<string, number> = {};
+
+                    const visitTrackingMap = new Map<string, number>(); 
+                    normalizedMaster.forEach(d => visitTrackingMap.set(d.id, 0));
+
+                    uEntries.forEach(e => {
+                        const d = parseAnyDate(e.coverageDate || e.submittedAt);
+                        if (d && isValid(d)) {
+                            const dateStr = format(d, 'yyyy-MM-dd');
+                            daysWithCalls.add(dateStr);
+                            
+                            const entryName = `${e.firstName || ""} ${e.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                            const matchKey = `${dateStr}|${entryName}`;
+                            
+                            const matchingPlanType = planLookup.get(matchKey);
+                            if (matchingPlanType === 'planned') plannedCalls++;
+                            else unplannedCalls++;
+
+                            const spec = (e.specialty || "Unspecified").trim();
+                            specialtyCountMap[spec] = (specialtyCountMap[spec] || 0) + 1;
+
+                            const entrySpec = normalizeStr(e.specialty);
+                            const entryClinic = normalizeStr(e.clinic);
+                            
+                            let matchedDoctorId = normalizedMaster.find(m => 
+                                m.fullName === entryName && m.normalizedSpec === entrySpec && m.normalizedClinic === entryClinic
+                            )?.id || normalizedMaster.find(m => m.fullName === entryName)?.id || 
+                            normalizedMaster.find(m => isSimilarString(m.fullName, entryName, 0.85))?.id;
+
+                            if (matchedDoctorId) {
+                                visitTrackingMap.set(matchedDoctorId, (visitTrackingMap.get(matchedDoctorId) || 0) + 1);
+                            }
+                        }
+                    });
+
+                    let activeDaysCount = 0;
+                    daysWithCalls.forEach(dateStr => {
+                        const leaveType = uNcdMap.get(dateStr);
+                        if (leaveType === 'wholeday') activeDaysCount += 0;
+                        else if (leaveType === 'halfday-am' || leaveType === 'halfday-pm') activeDaysCount += 0.5;
+                        else activeDaysCount += 1.0;
+                    });
+
+                    const highFreqAchievedCount = Array.from(visitTrackingMap.values()).filter(count => count >= 4).length;
+                    const uniqueDoctorsVisited = Array.from(visitTrackingMap.values()).filter(count => count > 0).length;
+
+                    performanceRows.push({
                         "District Manager": pmrManagerName,
                         "Employee Code": pmrCode,
                         "Representative": pmrName,
-                        "Period": format(m, 'MMMM yyyy'),
-                        "Total Sales Calls": count
+                        "Planned Calls": plannedCalls,
+                        "Unplanned Calls": unplannedCalls,
+                        "Total Call Rate": uEntries.length,
+                        "Call Concentration (4X)": highFreqAchievedCount,
+                        "Call Reach": uniqueDoctorsVisited,
+                        "Active days": activeDaysCount
                     });
-                });
 
-                // --- 3. PROCESS SPECIALTY SHEET ---
-                Object.entries(specialtyCountMap).forEach(([spec, count]) => {
-                    specialtyRows.push({
-                        "District Manager": pmrManagerName,
-                        "Employee Code": pmrCode,
-                        "Representative": pmrName,
-                        "Medical Specialty": spec,
-                        "Total Visits": count,
-                        "Period": format(refDate, 'MMMM yyyy')
+                    // --- 2. PROCESS TREND SHEET ---
+                    trendMonths.forEach(m => {
+                        const count = uEntriesAll.filter(e => {
+                            const d = parseAnyDate(e.coverageDate || e.submittedAt);
+                            return d && isValid(d) && isSameMonth(d, m);
+                        }).length;
+
+                        trendRows.push({
+                            "District Manager": pmrManagerName,
+                            "Employee Code": pmrCode,
+                            "Representative": pmrName,
+                            "Period": format(m, 'MMMM yyyy'),
+                            "Total Sales Calls": count
+                        });
                     });
-                });
+
+                    // --- 3. PROCESS SPECIALTY SHEET ---
+                    Object.entries(specialtyCountMap).forEach(([spec, count]) => {
+                        specialtyRows.push({
+                            "District Manager": pmrManagerName,
+                            "Employee Code": pmrCode,
+                            "Representative": pmrName,
+                            "Medical Specialty": spec,
+                            "Total Visits": count,
+                            "Period": format(refDate, 'MMMM yyyy')
+                        });
+                    });
+                }));
             }
 
             const wb = XLSX.utils.book_new();
@@ -372,7 +374,7 @@ export function CallPerformanceSummary({
                             className="w-full h-20 text-xl font-black font-headline rounded-2xl shadow-xl transition-all active:scale-95 group"
                         >
                             {loading ? (
-                                <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Sequential Ingestion...</>
+                                <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Batch Processing...</>
                             ) : (
                                 <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Multi-Sheet Audit (.xlsx)</>
                             )}
@@ -386,9 +388,9 @@ export function CallPerformanceSummary({
                     <CardContent className="p-4 flex items-start gap-3">
                         <Info className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                         <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Sequential Strategy</p>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Balanced Batching</p>
                             <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                The engine processes users one-by-one to ensure maximum database stability and prevent memory timeouts.
+                                The engine processes 5 representatives at a time to balance high-speed generation with browser memory stability.
                             </p>
                         </div>
                     </CardContent>
