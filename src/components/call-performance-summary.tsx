@@ -9,15 +9,12 @@ import {
     parseISO, 
     subDays,
     addDays,
-    isValid,
-    subMonths,
-    isSameMonth
+    isValid
 } from "date-fns";
 import { 
     Loader2, 
     FileSpreadsheet,
     Trophy,
-    CheckCircle2,
     Info,
     Users,
     Activity
@@ -71,14 +68,8 @@ export function CallPerformanceSummary({
             const monthStart = startOfMonth(refDate);
             const monthEnd = endOfMonth(refDate);
 
-            // Audit Range: Current month and 2 preceding months
-            const trendMonths = [
-                subMonths(refDate, 2),
-                subMonths(refDate, 1),
-                refDate
-            ];
-
-            const queryStart = subDays(startOfMonth(trendMonths[0]), 1).toISOString();
+            // Fetch only the selected month
+            const queryStart = subDays(monthStart, 1).toISOString();
             const queryEnd = addDays(monthEnd, 1).toISOString();
 
             // Determine Target Users
@@ -105,12 +96,11 @@ export function CallPerformanceSummary({
             }
 
             const performanceRows: any[] = [];
-            const trendRows: any[] = [];
             const specialtyRows: any[] = [];
 
             const normalizeStr = (s?: string) => (s ?? "").toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
 
-            // BALANCED BATCHING: Process 5 users at a time to maximize performance while keeping memory stable
+            // Balanced Parallel Batching: 5 users at a time
             const CHUNK_SIZE = 5;
             for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
                 const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
@@ -126,28 +116,28 @@ export function CallPerformanceSummary({
                     const hManager = managers.find(m => m.uid === mId);
                     pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
 
-                    // Fetch data for this specific user
+                    // Fetch data for this specific user in the current month
                     const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
                         getDocs(query(
                             collection(db!, "coverageEntries"), 
                             where("userId", "==", uid),
                             where("coverageDate", ">=", queryStart), 
                             where("coverageDate", "<=", queryEnd), 
-                            limit(3000)
+                            limit(1000)
                         )),
                         getDocs(query(
                             collection(db!, "nonCallDays"), 
                             where("userId", "==", uid),
                             where("date", ">=", queryStart), 
                             where("date", "<=", queryEnd), 
-                            limit(500)
+                            limit(200)
                         )),
                         getDocs(query(
                             collection(db!, "plans"), 
                             where("userId", "==", uid),
                             where("plannedDate", ">=", queryStart), 
                             where("plannedDate", "<=", queryEnd), 
-                            limit(3000)
+                            limit(1000)
                         )),
                         getDocs(query(collection(db!, "doctors"), where("userId", "==", uid), limit(1500)))
                     ]);
@@ -164,7 +154,6 @@ export function CallPerformanceSummary({
                         normalizedClinic: normalizeStr(d.clinic)
                     }));
 
-                    // --- 1. PROCESS PERFORMANCE SHEET (Selected Month) ---
                     const uEntries = uEntriesAll.filter(e => {
                         const d = parseAnyDate(e.coverageDate || e.submittedAt);
                         return d && d >= monthStart && d <= monthEnd;
@@ -260,23 +249,6 @@ export function CallPerformanceSummary({
                         "Active days": activeDaysCount
                     });
 
-                    // --- 2. PROCESS TREND SHEET ---
-                    trendMonths.forEach(m => {
-                        const count = uEntriesAll.filter(e => {
-                            const d = parseAnyDate(e.coverageDate || e.submittedAt);
-                            return d && isValid(d) && isSameMonth(d, m);
-                        }).length;
-
-                        trendRows.push({
-                            "District Manager": pmrManagerName,
-                            "Employee Code": pmrCode,
-                            "Representative": pmrName,
-                            "Period": format(m, 'MMMM yyyy'),
-                            "Total Sales Calls": count
-                        });
-                    });
-
-                    // --- 3. PROCESS SPECIALTY SHEET ---
                     Object.entries(specialtyCountMap).forEach(([spec, count]) => {
                         specialtyRows.push({
                             "District Manager": pmrManagerName,
@@ -294,9 +266,6 @@ export function CallPerformanceSummary({
             
             const wsPerf = XLSX.utils.json_to_sheet(performanceRows.sort((a,b) => a.Representative.localeCompare(b.Representative)));
             XLSX.utils.book_append_sheet(wb, wsPerf, "Performance Audit");
-
-            const wsTrend = XLSX.utils.json_to_sheet(trendRows.sort((a,b) => a.Representative.localeCompare(b.Representative) || a.Period.localeCompare(b.Period)));
-            XLSX.utils.book_append_sheet(wb, wsTrend, "Calls for 3 Months");
 
             const wsSpec = XLSX.utils.json_to_sheet(specialtyRows.sort((a,b) => a.Representative.localeCompare(b.Representative) || b["Total Visits"] - a["Total Visits"]));
             XLSX.utils.book_append_sheet(wb, wsSpec, "Visits per Specialty");
@@ -376,7 +345,7 @@ export function CallPerformanceSummary({
                             {loading ? (
                                 <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Batch Processing...</>
                             ) : (
-                                <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Multi-Sheet Audit (.xlsx)</>
+                                <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Audit (.xlsx)</>
                             )}
                         </Button>
                     </div>
@@ -388,9 +357,9 @@ export function CallPerformanceSummary({
                     <CardContent className="p-4 flex items-start gap-3">
                         <Info className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                         <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Balanced Batching</p>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">High-Speed Mode</p>
                             <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                The engine processes 5 representatives at a time to balance high-speed generation with browser memory stability.
+                                The engine processes 5 representatives at a time. Removing historical trends has further optimized generation speed.
                             </p>
                         </div>
                     </CardContent>
@@ -401,7 +370,7 @@ export function CallPerformanceSummary({
                         <div className="space-y-1">
                             <p className="text-[10px] font-black uppercase tracking-widest text-primary">Data Accuracy</p>
                             <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                Audits include rolling 3-month historical trends and detailed medical specialty distribution sheets.
+                                Audits include point-in-time KPI benchmarks and detailed medical specialty distribution sheets for the selected month.
                             </p>
                         </div>
                     </CardContent>
