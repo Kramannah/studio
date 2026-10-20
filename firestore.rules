@@ -13,10 +13,8 @@ service cloud.firestore {
     }
 
     // Robust Administrative Check
-    // Prioritizes whitelists to avoid recursion during profile lookups
     function isManagerial() {
       return isSignedIn() && (
-        // 1. Explicit UID whitelist (Super Admins)
         (request.auth.uid in [
           "SgOR5cjCC6dZ0oABv4nXdntu6pI3", // Admin (mbustamante)
           "m2ZTNUi5v9ef82FxVRbwSmyGv9S2", // Admin
@@ -29,7 +27,6 @@ service cloud.firestore {
           "mXMrQ6B740TNeC5a1LBDosCa14J2", // DSM
           "1qQzrIyR2POzuITWF4p8MIfwmfk1"  // DSM
         ]) ||
-        // 2. Email Whitelist (Null-safe check)
         (request.auth.token.email != null && request.auth.token.email.toLower() in [
           "mbustamante@hovidinc.com", 
           "admin@hovidinc.com", 
@@ -42,7 +39,6 @@ service cloud.firestore {
           "mindsm@hovidinc.com",
           "nldsm@hovidinc.com"
         ]) ||
-        // 3. Dynamic Profile Role Check
         (exists(/databases/$(database)/documents/userProfiles/$(request.auth.uid)) && 
          get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data.role in ["Admin", "Manager", "Marketing", "HR"])
       );
@@ -53,13 +49,13 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isOwner(resource.data.userId) || isManagerial();
 
-      // Sub-collection for large proof data (photos and signatures)
+      // OPTIMIZED PROOF SECURITY: Checks inner userId to support atomic writeBatches
       match /proofs/{subId} {
         allow read: if isSignedIn() && (get(/databases/$(database)/documents/coverageEntries/$(id)).data.userId == request.auth.uid || isManagerial());
         allow write: if isSignedIn() && (
           isManagerial() || 
-          (request.auth.uid == get(/databases/$(database)/documents/coverageEntries/$(id)).data.userId) ||
-          (!exists(/databases/$(database)/documents/coverageEntries/$(id))) // Allow write during batch create or deletion
+          (request.resource.data.userId == request.auth.uid) ||
+          (resource.data.userId == request.auth.uid)
         );
       }
     }

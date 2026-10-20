@@ -105,7 +105,17 @@ export const useOfflineSync = (
   useEffect(() => {
     if (userId) {
         const localOffline = localStorage.getItem(`${OFFLINE_ENTRIES_KEY}_${userId}`);
-        if (localOffline) setOfflineEntries(JSON.parse(localOffline));
+        if (localOffline) {
+            try {
+                const parsed = JSON.parse(localOffline);
+                if (Array.isArray(parsed)) {
+                    setOfflineEntries(parsed.filter(e => e && typeof e === 'object' && e.id));
+                }
+            } catch (e) {
+                console.warn("Corrupted offline cache cleared");
+                localStorage.removeItem(`${OFFLINE_ENTRIES_KEY}_${userId}`);
+            }
+        }
     }
   }, [userId]);
 
@@ -146,7 +156,6 @@ export const useOfflineSync = (
             snap = await getDocs(q);
         } catch (err: any) {
             console.warn("Summary optimized fetch failed, trying resilient fallback...", err.message);
-            // FALLBACK: Simpler query without orderBy to bypass missing index errors
             const fallbackQ = query(
                 collection(db!, "coverageEntries"),
                 where("userId", "==", userId),
@@ -161,8 +170,6 @@ export const useOfflineSync = (
         }
 
         const fetched = (snap.docs || []).map((d: any) => ({ id: d.id, ...d.data() } as CoverageEntry));
-        
-        // Ensure chronological sorting for UI components if fallback was used
         fetched.sort((a, b) => (b.coverageDate || b.submittedAt || "").localeCompare(a.coverageDate || a.submittedAt || ""));
         
         setSummaryEntries(fetched);
@@ -220,7 +227,6 @@ export const useOfflineSync = (
         try {
             querySnapshot = await getDocs(q);
         } catch (err: any) {
-            console.warn("Resilient fetch for master entries triggered...");
             const fallbackQ = query(collection(db!, "coverageEntries"), where("userId", "==", userId), limit(300));
             const fullSnap = await getDocs(fallbackQ);
             const filtered = fullSnap.docs
@@ -299,7 +305,8 @@ export const useOfflineSync = (
             if (!auth?.currentUser) throw new Error("AUTH_EXPIRED");
 
             const { photos, signature, jointCallSignature, ...textData } = basePayload;
-            const proofData = { photos, signature, jointCallSignature };
+            // ATOMIC SECURITY FIX: Include userId in the sub-document payload to satisfy simplified Security Rules
+            const proofData = { photos, signature, jointCallSignature, userId: userId };
             
             const sanitizedText = sanitizePayload(textData);
             sanitizedText.migrationStatus = 'optimized';
@@ -318,6 +325,9 @@ export const useOfflineSync = (
             if (onSyncSuccess) onSyncSuccess();
             return true;
         } catch (error: any) {
+            console.error("Cloud Save Failed, falling back to local storage:", error);
+            
+            // Only emit for technical debugging, don't crash
             errorEmitter.emit('permission-error', new FirestorePermissionError({
                 path: 'coverageEntries',
                 operation: 'create',
@@ -325,10 +335,12 @@ export const useOfflineSync = (
             }));
 
             saveEntryOffline(basePayload);
+            toast({ title: "Working Offline", description: "Report saved to phone. It will sync automatically." });
             return false;
         }
     } else {
         saveEntryOffline(basePayload);
+        toast({ title: "Offline Save", description: "Report saved locally. No signal detected." });
         return false;
     }
   };
@@ -355,6 +367,7 @@ export const useOfflineSync = (
     
     let successCount = 0;
     let expiredCount = 0;
+    let failedIds: string[] = [];
 
     for (const entry of currentOfflineQueue) {
         try {
@@ -363,6 +376,8 @@ export const useOfflineSync = (
                 const deadline = getWeekFridayDeadline(coverageDate);
                 if (isAfter(new Date(), deadline)) {
                     expiredCount++;
+                    // Remove expired from queue immediately
+                    failedIds.push(entry.id);
                     continue;
                 }
             }
@@ -371,7 +386,8 @@ export const useOfflineSync = (
 
             const { id, isOffline, ...rawData } = entry as any;
             const { photos, signature, jointCallSignature, ...textData } = rawData;
-            const proofData = { photos, signature, jointCallSignature };
+            // ATOMIC SECURITY FIX: Include userId in the sub-document payload
+            const proofData = { photos, signature, jointCallSignature, userId: userId };
             
             const sanitizedText = sanitizePayload(textData);
             sanitizedText.migrationStatus = 'optimized';
@@ -392,19 +408,19 @@ export const useOfflineSync = (
             await batch.commit();
             
             successCount++;
-            setOfflineEntries(prev => {
-                const next = prev.filter(item => item.id === entry.id ? false : true);
-                safeStorageSet(`${OFFLINE_ENTRIES_KEY}_${userId}`, JSON.stringify(next));
-                return next;
-            });
+            failedIds.push(entry.id);
 
         } catch (error: any) {
-            errorEmitter.emit('permission-error', new FirestorePermissionError({
-                path: 'coverageEntries',
-                operation: 'create',
-                requestResourceData: entry,
-            }));
+            console.error("Sync failed for record:", entry.id, error);
         }
+    }
+
+    if (failedIds.length > 0) {
+        setOfflineEntries(prev => {
+            const next = prev.filter(item => !failedIds.includes(item.id));
+            safeStorageSet(`${OFFLINE_ENTRIES_KEY}_${userId}`, JSON.stringify(next));
+            return next;
+        });
     }
 
     if (successCount > 0 || expiredCount > 0) {
@@ -415,7 +431,7 @@ export const useOfflineSync = (
             toast({ 
                 variant: "destructive",
                 title: "Sync Partial", 
-                description: `${successCount} synced. ${expiredCount} reports blocked (Friday deadline).` 
+                description: `${successCount} synced. ${expiredCount} reports removed (Deadline passed).` 
             });
         } else {
             toast({ title: successCount === currentOfflineQueue.length ? "Sync Complete" : `Synced ${successCount} reports.` });
@@ -444,9 +460,7 @@ export const useOfflineSync = (
         const batch = writeBatch(db!);
         batch.delete(docRef);
         batch.delete(proofDocRef);
-        
         await batch.commit();
-        
         await refreshAllData();
         toast({ title: "Report Deleted" });
         if (onSyncSuccess) onSyncSuccess();
@@ -466,7 +480,7 @@ export const useOfflineSync = (
   };
 
   const updateMasterEntry = async (e: any) => {
-    if (!db) return;
+    if (!db || !userId) return;
 
     const sanitized = sanitizePayload(e);
     const { id, photos, signature, jointCallSignature, ...data } = sanitized;
@@ -481,7 +495,8 @@ export const useOfflineSync = (
         batch.update(docRef, { ...data, migrationStatus: 'optimized' });
         
         const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
-        batch.set(proofDocRef, { photos, signature, jointCallSignature }, { merge: true });
+        // ATOMIC SECURITY FIX: Include userId in the sub-document payload
+        batch.set(proofDocRef, { photos, signature, jointCallSignature, userId: userId }, { merge: true });
         
         await batch.commit();
         
