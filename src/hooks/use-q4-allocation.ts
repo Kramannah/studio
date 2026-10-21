@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   collection, 
   getDocs, 
@@ -20,19 +20,14 @@ import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError, type SecurityRuleContext } from '@/firebase/errors';
 import type { Q4Allocation, CoverageEntry, IndividualAllocation } from '@/lib/types';
 
-// SINGLETON CACHE: Shared across all instances of the hook to prevent redundant master list downloads
-let cachedGlobalSamples: Q4Allocation[] | null = null;
-let lastGlobalFetch = 0;
-let lastCacheUserId: string | null = null;
-const GLOBAL_CACHE_TTL = 30 * 60 * 1000; // 30 Minutes
-
-// USAGE CACHE: Stores calculated balances per user to prevent heavy re-scans of coverageEntries
-const USAGE_CACHE: Record<string, { used: Record<string, number>, timestamp: number }> = {};
-const USAGE_CACHE_TTL = 5 * 60 * 1000; // 5 Minutes
+// STORAGE KEYS for persistent offline access
+const ALLOCATIONS_CACHE_KEY = 'sfe-allocations-v1';
+const USAGE_CACHE_KEY = 'sfe-usage-v1';
+const CACHE_TTL = 30 * 60 * 1000; // 30 Minutes for fresh check
 
 /**
  * Hook for managing inventory allocations.
- * Supports Global Template and Individual PMR Overrides with optimized caching.
+ * Uses persistent localStorage to ensure dropdowns load instantly without signal.
  */
 export const useQ4Allocation = (active: boolean = true, includeUsage: boolean = false, targetUserId?: string, isAdminView: boolean = false) => {
   const { user } = useAuth();
@@ -40,127 +35,106 @@ export const useQ4Allocation = (active: boolean = true, includeUsage: boolean = 
   const [allocations, setAllocations] = useState<Q4Allocation[]>([]);
   const [usedQuantities, setUsedQuantities] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(active);
-  
+  const isFirstLoadRef = useRef(true);
+
+  // 1. Initial Load from LocalStorage (Instant UI)
+  useEffect(() => {
+    if (!effectiveUserId) return;
+
+    try {
+      const cachedAlloc = localStorage.getItem(`${ALLOCATIONS_CACHE_KEY}_${effectiveUserId}`);
+      if (cachedAlloc) {
+        const parsed = JSON.parse(cachedAlloc);
+        setAllocations(parsed.data || []);
+      }
+
+      if (includeUsage) {
+        const cachedUsage = localStorage.getItem(`${USAGE_CACHE_KEY}_${effectiveUserId}`);
+        if (cachedUsage) {
+          const parsed = JSON.parse(cachedUsage);
+          setUsedQuantities(parsed.data || {});
+        }
+      }
+    } catch (e) {
+      console.warn("Failed to load inventory cache:", e);
+    }
+  }, [effectiveUserId, includeUsage]);
+
   const performFetch = useCallback(async (force = false) => {
-    // SECURITY: Wait for authentication to resolve before attempting to read protected collections
-    if (!db || !active || !navigator.onLine || !user) {
+    if (!db || !active || !user) {
         if (!user && active) setLoading(false);
         return;
+    }
+
+    // Check if we already have data and don't need a refresh yet
+    if (!force && !isFirstLoadRef.current) {
+        const cachedAlloc = localStorage.getItem(`${ALLOCATIONS_CACHE_KEY}_${effectiveUserId}`);
+        if (cachedAlloc) {
+            const { timestamp } = JSON.parse(cachedAlloc);
+            if (Date.now() - timestamp < CACHE_TTL) {
+                setLoading(false);
+                return;
+            }
+        }
     }
 
     setLoading(true);
 
     try {
-        const now = Date.now();
-        
-        // SECURITY: Clear singleton cache if user has changed (prevents leaks during testing)
-        if (effectiveUserId && lastCacheUserId !== effectiveUserId && !isAdminView) {
-            cachedGlobalSamples = null;
-            lastGlobalFetch = 0;
-        }
-
-        // 1. Resolve All Template Items (with Cache)
-        let masterList: Q4Allocation[] = [];
-        if (!force && cachedGlobalSamples && (now - lastGlobalFetch < GLOBAL_CACHE_TTL)) {
-            masterList = cachedGlobalSamples;
-        } else {
-            const samplesSnapshot = await getDocs(query(collection(db!, "marketingSamples"), limit(2000)))
-                .catch(async (error) => {
-                    const permissionError = new FirestorePermissionError({
-                        path: 'marketingSamples',
-                        operation: 'list',
-                    } satisfies SecurityRuleContext);
-                    errorEmitter.emit('permission-error', permissionError);
-                    throw error;
-                });
-
-            masterList = samplesSnapshot.docs.map(docSnap => {
-                const data = docSnap.data();
-                const isGlobalFlag = data.isGlobal !== false;
-                
-                return { 
-                    id: docSnap.id, 
-                    prodGroupProdSubGroup: (data.prodGroupProdSubGroup || data.productGroup || "Uncategorized").toString().trim(), 
-                    displayMaterialName: (data.displayMaterialName || data.materialName || "Unknown Item").toString().trim(), 
-                    allocationQuantity: Number(data.allocationQuantity || 0),
-                    isGlobal: isGlobalFlag
-                } as Q4Allocation;
+        // A. Resolve Master Samples
+        const samplesSnapshot = await getDocs(query(collection(db!, "marketingSamples"), limit(2000)))
+            .catch(async (error) => {
+                if (error.code === 'permission-denied') {
+                  errorEmitter.emit('permission-error', new FirestorePermissionError({
+                      path: 'marketingSamples',
+                      operation: 'list',
+                  } satisfies SecurityRuleContext));
+                }
+                throw error;
             });
-            
-            cachedGlobalSamples = masterList;
-            lastGlobalFetch = now;
-            lastCacheUserId = effectiveUserId || null;
-        }
 
-        // 2. Parallel Resolve: Individual Overrides and Usage
-        const fetchPromises: Promise<any>[] = [];
+        const masterList = samplesSnapshot.docs.map(docSnap => {
+            const data = docSnap.data();
+            return { 
+                id: docSnap.id, 
+                prodGroupProdSubGroup: (data.prodGroupProdSubGroup || data.productGroup || "Uncategorized").toString().trim(), 
+                displayMaterialName: (data.displayMaterialName || data.materialName || "Unknown Item").toString().trim(), 
+                allocationQuantity: Number(data.allocationQuantity || 0),
+                isGlobal: data.isGlobal !== false
+            } as Q4Allocation;
+        });
 
-        // Individual Overrides Promise
+        // B. Resolve Individual Overrides
+        const overrides = new Map<string, number>();
         if (effectiveUserId) {
-            fetchPromises.push(
-                getDocs(query(collection(db!, "individualAllocations"), where("userId", "==", effectiveUserId)))
-                    .then(snap => {
-                        const overrides = new Map<string, number>();
-                        snap.docs.forEach(d => {
-                            const data = d.data() as IndividualAllocation;
-                            if (data.sampleId) overrides.set(data.sampleId, data.quantity);
-                        });
-                        return overrides;
-                    })
-                    .catch(() => new Map<string, number>())
-            );
-        } else {
-            fetchPromises.push(Promise.resolve(new Map<string, number>()));
+            const overSnap = await getDocs(query(collection(db!, "individualAllocations"), where("userId", "==", effectiveUserId)));
+            overSnap.forEach(d => {
+                const data = d.data() as IndividualAllocation;
+                if (data.sampleId) overrides.set(data.sampleId, data.quantity);
+            });
         }
 
-        // Usage Promise (with Cache)
-        // ACCURACY FIX: Switched back to coverageEntries calculation logic. 
-        // Because of the Sub-collection Proof optimization, these docs are now light and fast to scan.
-        const usageCacheKey = effectiveUserId || 'anonymous';
+        // C. Calculate Usage
+        let used: Record<string, number> = {};
         if (includeUsage && effectiveUserId) {
-            const cachedUsage = USAGE_CACHE[usageCacheKey];
-            if (!force && cachedUsage && (now - cachedUsage.timestamp < USAGE_CACHE_TTL)) {
-                fetchPromises.push(Promise.resolve(cachedUsage.used));
-            } else {
-                const startOfYear = getStartOfYearISO();
-                const startOfYearDate = parseISO(startOfYear);
-                
-                fetchPromises.push(
-                    getDocs(query(collection(db!, "coverageEntries"), where("userId", "==", effectiveUserId), where("coverageDate", ">=", startOfYear), limit(3000)))
-                        .then(entriesSnap => {
-                            const used: Record<string, number> = {};
-                            entriesSnap.docs.forEach(d => {
-                                const data = d.data() as CoverageEntry;
-                                const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
-                                if (!cDate || !isAfter(cDate, startOfYearDate)) return;
-
-                                const process = (name?: string, qty?: number) => {
-                                    const key = String(name ?? "").toLowerCase().trim();
-                                    if (!key) return;
-                                    const qVal = Math.round(Number(qty || 0));
-                                    if (!isNaN(qVal) && qVal !== 0) {
-                                        used[key] = (used[key] || 0) + qVal;
-                                    }
-                                };
-                                process(data.primarySampleName, data.primaryProductQty);
-                                process(data.secondarySampleName, data.secondaryProductQty);
-                                if (data.reminderProducts) {
-                                    data.reminderProducts.forEach(rp => rp?.sampleName && process(rp.sampleName, rp.quantity));
-                                }
-                            });
-                            USAGE_CACHE[usageCacheKey] = { used, timestamp: Date.now() };
-                            return used;
-                        })
-                        .catch(() => ({}))
-                );
-            }
-        } else {
-            fetchPromises.push(Promise.resolve({}));
+            const startOfYear = getStartOfYearISO();
+            const entriesSnap = await getDocs(query(collection(db!, "coverageEntries"), where("userId", "==", effectiveUserId), where("coverageDate", ">=", startOfYear), limit(5000)));
+            
+            entriesSnap.docs.forEach(d => {
+                const data = d.data() as CoverageEntry;
+                const process = (name?: string, qty?: number) => {
+                    const key = String(name ?? "").toLowerCase().trim();
+                    if (!key) return;
+                    const qVal = Math.round(Number(qty || 0));
+                    if (!isNaN(qVal) && qVal !== 0) used[key] = (used[key] || 0) + qVal;
+                };
+                process(data.primarySampleName, data.primaryProductQty);
+                process(data.secondarySampleName, data.secondaryProductQty);
+                data.reminderProducts?.forEach(rp => rp?.sampleName && process(rp.sampleName, rp.quantity));
+            });
         }
 
-        const [overrides, used] = await Promise.all(fetchPromises);
-
-        // 3. Filter and Merge
+        // D. Merge and Finalize
         let finalAllocations = masterList.map(sample => ({
             ...sample,
             allocationQuantity: overrides.has(sample.id) ? overrides.get(sample.id)! : sample.allocationQuantity,
@@ -168,83 +142,78 @@ export const useQ4Allocation = (active: boolean = true, includeUsage: boolean = 
         }));
 
         if (!isAdminView && effectiveUserId) {
-            finalAllocations = finalAllocations.filter(s => 
-                s.isGlobal !== false || s.isOverridden === true
-            );
+            finalAllocations = finalAllocations.filter(s => s.isGlobal !== false || s.isOverridden === true);
         }
 
         finalAllocations.sort((a, b) => a.displayMaterialName.toLowerCase().localeCompare(b.displayMaterialName.toLowerCase()));
 
+        // E. Update State and Persistent Cache
         setAllocations(finalAllocations);
         setUsedQuantities(used);
+        
+        safeStorageSet(`${ALLOCATIONS_CACHE_KEY}_${effectiveUserId}`, JSON.stringify({ data: finalAllocations, timestamp: Date.now() }));
+        if (includeUsage) {
+            safeStorageSet(`${USAGE_CACHE_KEY}_${effectiveUserId}`, JSON.stringify({ data: used, timestamp: Date.now() }));
+        }
 
+        isFirstLoadRef.current = false;
     } catch (error) {
-        console.error("Allocation fetch error:", error);
+        console.error("Allocation sync error:", error);
     } finally {
         setLoading(false);
     }
   }, [effectiveUserId, active, includeUsage, isAdminView, user]);
 
   useEffect(() => {
-    if (active) performFetch();
-  }, [performFetch, active]);
-
-  const refetch = useCallback(() => {
-    lastGlobalFetch = 0;
-    if (effectiveUserId) {
-        delete USAGE_CACHE[effectiveUserId];
+    if (active && user && navigator.onLine) {
+      performFetch();
     }
-    return performFetch(true);
-  }, [effectiveUserId, performFetch]);
+  }, [performFetch, active, user]);
+
+  const refetch = useCallback(() => performFetch(true), [performFetch]);
 
   const saveAllocation = async (data: Omit<Q4Allocation, 'id'> & { id?: string }) => {
     if (!db) return false;
     const { id, ...rest } = data;
     const docRef = id ? doc(db!, "marketingSamples", id) : doc(collection(db!, "marketingSamples"));
-    
     if (rest.isGlobal === undefined) rest.isGlobal = true;
 
-    lastGlobalFetch = 0;
-
-    setDoc(docRef, rest, { merge: true })
-      .catch(async (error) => {
-        const permissionError = new FirestorePermissionError({
-          path: docRef.path,
-          operation: 'write',
-          requestResourceData: rest,
-        } satisfies SecurityRuleContext);
-        errorEmitter.emit('permission-error', permissionError);
-      });
-    
-    refetch();
-    return true;
+    try {
+        await setDoc(docRef, rest, { merge: true });
+        refetch();
+        return true;
+    } catch (error: any) {
+        if (error.code === 'permission-denied') {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: docRef.path,
+                operation: 'write',
+                requestResourceData: rest,
+            } satisfies SecurityRuleContext));
+        }
+        return false;
+    }
   };
 
   const saveIndividualAllocation = async (userId: string, sampleId: string, quantity: number) => {
     if (!db) return false;
     const docId = `${userId}_${sampleId}`;
     const docRef = doc(db!, "individualAllocations", docId);
-    const payload = {
-        userId,
-        sampleId,
-        quantity,
-        updatedAt: new Date().toISOString()
-    };
+    const payload = { userId, sampleId, quantity, updatedAt: new Date().toISOString() };
 
-    setDoc(docRef, payload, { merge: true })
-        .catch(async (error) => {
-            const permissionError = new FirestorePermissionError({
+    try {
+        await setDoc(docRef, payload, { merge: true });
+        refetch();
+        return true;
+    } catch (error: any) {
+        if (error.code === 'permission-denied') {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
                 path: docRef.path,
                 operation: 'write',
                 requestResourceData: payload,
-            } satisfies SecurityRuleContext);
-            errorEmitter.emit('permission-error', permissionError);
-        });
-
-    if (USAGE_CACHE[userId]) delete USAGE_CACHE[userId];
-    
-    refetch();
-    return true;
+            } satisfies SecurityRuleContext));
+        }
+        return false;
+    }
   };
 
   const addAllocationsBulk = async (data: Omit<Q4Allocation, 'id'>[]) => {
@@ -255,20 +224,20 @@ export const useQ4Allocation = (active: boolean = true, includeUsage: boolean = 
         batch.set(doc(collection(db!, "marketingSamples")), payload);
     });
     
-    lastGlobalFetch = 0;
-
-    batch.commit()
-      .catch(async (error) => {
-        const permissionError = new FirestorePermissionError({
-            path: 'marketingSamples',
-            operation: 'write',
-            requestResourceData: data,
-        } satisfies SecurityRuleContext);
-        errorEmitter.emit('permission-error', permissionError);
-      });
-
-    refetch();
-    return true;
+    try {
+        await batch.commit();
+        refetch();
+        return true;
+    } catch (error: any) {
+        if (error.code === 'permission-denied') {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: 'marketingSamples',
+                operation: 'write',
+                requestResourceData: data,
+            } satisfies SecurityRuleContext));
+        }
+        return false;
+    }
   };
 
   const deleteAllocationsBulk = async (ids: string[]) => {
@@ -276,19 +245,19 @@ export const useQ4Allocation = (active: boolean = true, includeUsage: boolean = 
     const batch = writeBatch(db!);
     ids.forEach(id => batch.delete(doc(db!, "marketingSamples", id)));
     
-    lastGlobalFetch = 0;
-
-    batch.commit()
-      .catch(async (error) => {
-        const permissionError = new FirestorePermissionError({
-            path: 'marketingSamples',
-            operation: 'delete',
-        } satisfies SecurityRuleContext);
-        errorEmitter.emit('permission-error', permissionError);
-      });
-
-    refetch();
-    return true;
+    try {
+        await batch.commit();
+        refetch();
+        return true;
+    } catch (error: any) {
+        if (error.code === 'permission-denied') {
+            errorEmitter.emit('permission-error', new FirestorePermissionError({
+                path: 'marketingSamples',
+                operation: 'delete',
+            } satisfies SecurityRuleContext));
+        }
+        return false;
+    }
   };
 
   return { 
