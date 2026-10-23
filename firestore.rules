@@ -19,6 +19,7 @@ service cloud.firestore {
           "SgOR5cjCC6dZ0oABv4nXdntu6pI3", // Admin (mbustamante)
           "m2ZTNUi5v9ef82FxVRbwSmyGv9S2", // Admin
           "mFRIgRDWTvVwROXzCjWGzyxpjWK2", // New Super Admin
+          "s80ZQrcneCb4sDlL6k3iLfRLJ5G3", // New Super Admin
           "SO4jVY3fTwgHAkF0Ysi57phPCyn1", // DSM
           "v0OiwmjES5ffpntunx4S6x92FC32", // DSM
           "OU7hbPEFg7gaYfg1qHFOjNpBJLe2", // DSM
