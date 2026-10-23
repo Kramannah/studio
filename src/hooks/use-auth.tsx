@@ -7,7 +7,7 @@ import { onAuthStateChanged, User, signOut as firebaseSignOut } from 'firebase/a
 import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import { useToast } from './use-toast';
 import type { UserProfile } from '@/lib/types';
-import { MANAGER_TEAMS } from '@/lib/admins';
+import { MANAGER_TEAMS, ADMIN_UIDS } from '@/lib/admins';
 
 interface AuthContextType {
   user: User | null;
@@ -57,8 +57,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // VETERAN PROFILE HEALING: Verify existence and correct roles to enable Security Rule access
         try {
             const snap = await getDoc(profileRef);
+            
+            // Priority: Super Admin > Manager > PMR
+            const isSuperAdminUID = ADMIN_UIDS.includes(firebaseUser.uid);
             const isManagerUID = Object.keys(MANAGER_TEAMS).includes(firebaseUser.uid);
-            const targetRole = isManagerUID ? "Manager" : "PMR";
+            
+            const targetRole = isSuperAdminUID ? "Admin" : (isManagerUID ? "Manager" : "PMR");
 
             if (!snap.exists()) {
                 console.log(`Auto-generating ${targetRole} profile for UID: ${firebaseUser.uid}`);
@@ -70,10 +74,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     role: targetRole,
                     updatedAt: new Date().toISOString()
                 }, { merge: true });
-            } else if (isManagerUID && snap.data()?.role !== 'Manager' && snap.data()?.role !== 'Admin') {
-                // AUTO-UPGRADE: If UID is in manager list but role is still PMR, upgrade to allow approvals
-                console.log("Upgrading profile to Manager role for Security Rule compliance...");
-                await setDoc(profileRef, { role: "Manager", updatedAt: new Date().toISOString() }, { merge: true });
+            } else {
+                const currentRole = snap.data()?.role;
+                // If the hardcoded status changed (e.g. newly promoted SA or Manager), update the DB role
+                if (currentRole !== targetRole && targetRole !== "PMR") {
+                    console.log(`Upgrading profile to ${targetRole} role for Security Rule compliance...`);
+                    await setDoc(profileRef, { role: targetRole, updatedAt: new Date().toISOString() }, { merge: true });
+                }
             }
         } catch (e) {
             console.warn("Profile heal restricted, proceeding with limited access:", e);
