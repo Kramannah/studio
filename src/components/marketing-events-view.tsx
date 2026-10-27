@@ -309,7 +309,6 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                     ...event,
                     status: 'completed',
                     attendanceStatus: status,
-                    // FIX: Always attach the photo to every record in the batch for redundancy and group previews.
                     proofPhoto: proofPhoto || undefined
                 });
             }));
@@ -524,8 +523,8 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                     const isExpanded = expandedGroups.has(gid);
                                     const isGroup = group.length > 1;
 
-                                    // FIX: Search the entire group for any record that has a proofPhoto attached.
                                     const groupPhoto = group.find(e => e.proofPhoto)?.proofPhoto;
+                                    const isGroupAttended = group.some(e => e.attendanceStatus === 'attended');
 
                                     return (
                                         <React.Fragment key={gid}>
@@ -608,8 +607,8 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                         </div>
                                                     )}
                                                     {activeTab === 'completed' && (
-                                                        <Badge variant={firstEvent.attendanceStatus === 'attended' ? 'default' : 'secondary'} className={cn(firstEvent.attendanceStatus === 'attended' ? "bg-green-600" : "opacity-50")}>
-                                                            {firstEvent.attendanceStatus === 'attended' ? 'Attended' : 'Not Attended'}
+                                                        <Badge variant={isGroupAttended ? 'default' : 'secondary'} className={cn(isGroupAttended ? "bg-green-600" : "opacity-50")}>
+                                                            {isGroupAttended ? 'Attended' : 'Not Attended'}
                                                         </Badge>
                                                     )}
                                                     {activeTab === 'canceled' && (
@@ -773,7 +772,6 @@ function AttendeeItem({ event, activeTab, onPreview }: { event: MarketingEvent, 
     const [proofUrl, setProofUrl] = useState<string | null>(event.proofPhoto || null);
     const [isLoadingProof, setIsLoadingProof] = useState(false);
 
-    // RECOVERY LOGIC: Check Atomic Storage if the main record is empty
     useEffect(() => {
         const fetchAtomicProof = async () => {
             if (activeTab !== 'completed' || proofUrl || !db) return;
