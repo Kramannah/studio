@@ -1,7 +1,6 @@
-
 'use client';
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { useMarketingEvents } from "@/hooks/use-marketing-events";
 import { useDoctors } from "@/hooks/use-doctors";
 import { useAuth } from "@/hooks/use-auth";
@@ -57,6 +56,8 @@ import { Label } from "@/components/ui/label";
 import Image from "next/image";
 import { useToast } from "@/hooks/use-toast";
 import * as XLSX from 'xlsx';
+import { db } from "@/lib/firebase";
+import { doc, getDoc } from "firebase/firestore";
 
 const ZoomableImage = ({ src, alt }: { src: string; alt: string }) => {
   const [scale, setScale] = useState(1);
@@ -308,7 +309,8 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                     ...event,
                     status: 'completed',
                     attendanceStatus: status,
-                    proofPhoto: status === 'attended' ? proofPhoto || undefined : undefined
+                    // FIX: Always attach the photo to every record in the batch for redundancy and group previews.
+                    proofPhoto: proofPhoto || undefined
                 });
             }));
             
@@ -522,6 +524,9 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                     const isExpanded = expandedGroups.has(gid);
                                     const isGroup = group.length > 1;
 
+                                    // FIX: Search the entire group for any record that has a proofPhoto attached.
+                                    const groupPhoto = group.find(e => e.proofPhoto)?.proofPhoto;
+
                                     return (
                                         <React.Fragment key={gid}>
                                             <TableRow className={cn("h-20 hover:bg-muted/20 border-b", isExpanded && "bg-muted/10")}>
@@ -558,13 +563,13 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                 
                                                 {activeTab === 'completed' && (
                                                     <TableCell className="text-center">
-                                                        {firstEvent.proofPhoto ? (
+                                                        {groupPhoto ? (
                                                             <div className="flex justify-center">
                                                                 <div 
                                                                     className="w-10 h-10 rounded border-2 border-primary/20 overflow-hidden relative group cursor-pointer hover:ring-2 hover:ring-primary transition-all"
-                                                                    onClick={() => setPreviewImage({ src: firstEvent.proofPhoto!, title: `Group Proof: ${firstEvent.eventName}` })}
+                                                                    onClick={() => setPreviewImage({ src: groupPhoto, title: `Group Proof: ${firstEvent.eventName}` })}
                                                                 >
-                                                                    <Image src={firstEvent.proofPhoto} alt="Proof" fill className="object-cover" />
+                                                                    <Image src={groupPhoto} alt="Proof" fill className="object-cover" />
                                                                     <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                                                         <Maximize2 className="w-3 h-3 text-white" />
                                                                     </div>
@@ -620,20 +625,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                             <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-3">Providers in this report:</p>
                                                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                                                                 {group.map((e, idx) => (
-                                                                    <div key={e.id} className="flex items-center justify-between p-3 rounded-lg bg-background border shadow-sm">
-                                                                        <div className="flex items-center gap-2 truncate">
-                                                                            <div className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
-                                                                            <span className="text-sm font-bold truncate">Dr. {e.doctorFirstName} {e.doctorLastName}</span>
-                                                                        </div>
-                                                                        {activeTab === 'completed' && (
-                                                                            <Badge variant="outline" className={cn("text-[8px] h-4 shrink-0 ml-2", e.attendanceStatus === 'attended' ? "border-green-500 text-green-600" : "opacity-50")}>
-                                                                                {e.attendanceStatus === 'attended' ? "Attended" : "No-Show"}
-                                                                            </Badge>
-                                                                        )}
-                                                                        {activeTab === 'pending' && e.isListed && (
-                                                                            <Badge variant="outline" className="text-[8px] h-4 shrink-0 opacity-50 ml-2">Masterlist</Badge>
-                                                                        )}
-                                                                    </div>
+                                                                    <AttendeeItem key={e.id} event={e} activeTab={activeTab} onPreview={setPreviewImage} />
                                                                 ))}
                                                             </div>
                                                         </div>
@@ -773,6 +765,62 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                     </div>
                 </DialogContent>
             </Dialog>
+        </div>
+    );
+}
+
+function AttendeeItem({ event, activeTab, onPreview }: { event: MarketingEvent, activeTab: string, onPreview: (p: {src: string, title: string}) => void }) {
+    const [proofUrl, setProofUrl] = useState<string | null>(event.proofPhoto || null);
+    const [isLoadingProof, setIsLoadingProof] = useState(false);
+
+    // RECOVERY LOGIC: Check Atomic Storage if the main record is empty
+    useEffect(() => {
+        const fetchAtomicProof = async () => {
+            if (activeTab !== 'completed' || proofUrl || !db) return;
+            setIsLoadingProof(true);
+            try {
+                const proofRef = doc(db, "marketingEvents", event.id, "proofs", "data");
+                const snap = await getDoc(proofRef);
+                if (snap.exists()) {
+                    setProofUrl(snap.data().proofPhoto);
+                }
+            } catch (e) {
+                console.warn("Atomic fetch failed for event:", event.id);
+            } finally {
+                setIsLoadingProof(false);
+            }
+        };
+        fetchAtomicProof();
+    }, [event.id, activeTab, proofUrl]);
+
+    return (
+        <div className="flex items-center justify-between p-3 rounded-lg bg-background border shadow-sm">
+            <div className="flex items-center gap-2 truncate">
+                <div className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
+                <span className="text-sm font-bold truncate">Dr. {event.doctorFirstName} {event.doctorLastName}</span>
+            </div>
+            <div className="flex items-center gap-2">
+                {activeTab === 'completed' && (
+                    <>
+                        {proofUrl && (
+                            <Button 
+                                variant="ghost" 
+                                size="sm" 
+                                className="h-6 w-6 p-0 text-primary hover:bg-primary/10"
+                                onClick={() => onPreview({ src: proofUrl, title: `Proof: Dr. ${event.lastName}` })}
+                            >
+                                <Camera size={14} />
+                            </Button>
+                        )}
+                        <Badge variant="outline" className={cn("text-[8px] h-4 shrink-0", event.attendanceStatus === 'attended' ? "border-green-500 text-green-600" : "opacity-50")}>
+                            {event.attendanceStatus === 'attended' ? "Attended" : "No-Show"}
+                        </Badge>
+                    </>
+                )}
+                {activeTab === 'pending' && event.isListed && (
+                    <Badge variant="outline" className="text-[8px] h-4 shrink-0 opacity-50">Masterlist</Badge>
+                )}
+            </div>
         </div>
     );
 }

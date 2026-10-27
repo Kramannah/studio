@@ -50,9 +50,23 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isOwner(resource.data.userId) || isManagerial();
 
-      // OPTIMIZED PROOF SECURITY: Checks inner userId to support atomic writeBatches
       match /proofs/{subId} {
         allow read: if isSignedIn() && (get(/databases/$(database)/documents/coverageEntries/$(id)).data.userId == request.auth.uid || isManagerial());
+        allow write: if isSignedIn() && (
+          isManagerial() || 
+          (request.resource.data.userId == request.auth.uid) ||
+          (resource.data.userId == request.auth.uid)
+        );
+      }
+    }
+
+    match /marketingEvents/{id} {
+      allow read, list: if isSignedIn() && (isOwner(resource.data.userId) || isManagerial());
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isOwner(resource.data.userId) || isManagerial();
+
+      match /proofs/{subId} {
+        allow read: if isSignedIn() && (get(/databases/$(database)/documents/marketingEvents/$(id)).data.userId == request.auth.uid || isManagerial());
         allow write: if isSignedIn() && (
           isManagerial() || 
           (request.resource.data.userId == request.auth.uid) ||
@@ -68,12 +82,6 @@ service cloud.firestore {
     }
 
     match /plans/{id} {
-      allow read, list: if isSignedIn() && (isOwner(resource.data.userId) || isManagerial());
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isOwner(resource.data.userId) || isManagerial();
-    }
-
-    match /marketingEvents/{id} {
       allow read, list: if isSignedIn() && (isOwner(resource.data.userId) || isManagerial());
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isOwner(resource.data.userId) || isManagerial();

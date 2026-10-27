@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { MarketingEvent } from '@/lib/types';
 import { useToast } from "@/hooks/use-toast";
 import { db } from '@/lib/firebase';
-import { collection, addDoc, getDocs, query, where, doc, deleteDoc, updateDoc, limit, orderBy } from 'firebase/firestore';
+import { collection, addDoc, getDocs, query, where, doc, deleteDoc, updateDoc, limit, orderBy, writeBatch } from 'firebase/firestore';
 import { useAuth } from './use-auth';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
@@ -29,8 +29,6 @@ export const useMarketingEvents = (active: boolean = true, selectedMonth?: strin
   const { toast } = useToast();
   const { user } = useAuth();
   
-  // If a specific userId is passed, we use that. Otherwise, we default to the logged-in user.
-  // For global admin view (isAdmin=true, userId=undefined), we fetch everything.
   const effectiveUserId = userId || user?.uid;
   
   const [events, setEvents] = useState<MarketingEvent[]>([]);
@@ -40,23 +38,19 @@ export const useMarketingEvents = (active: boolean = true, selectedMonth?: strin
   const fetchEvents = useCallback(async (force = false) => {
     if (!db || (!active && !force) || !navigator.onLine) return;
     
-    // Safety: If not admin mode, we MUST have a userId to query.
     if (!isAdmin && !effectiveUserId) return;
 
     const now = Date.now();
-    // Cache management: Skip fetch if data is fresh, unless forced.
     if (!force && (now - lastFetchRef.current < EVENTS_CACHE_TTL) && events.length > 0) return;
 
     setLoading(true);
     try {
       const refDate = selectedMonth ? parseISO(selectedMonth + "-01") : new Date();
-      // Fetch current and previous month to capture overlapping batches
       const start = startOfMonth(subMonths(refDate, 1)).toISOString();
       const end = endOfMonth(refDate).toISOString();
 
       let q;
       if (isAdmin && !userId) {
-        // GLOBAL ADMIN QUERY: Fetch all events across the organization
         q = query(
           collection(db, "marketingEvents"),
           where("eventDate", ">=", start),
@@ -65,7 +59,6 @@ export const useMarketingEvents = (active: boolean = true, selectedMonth?: strin
           limit(3000)
         );
       } else {
-        // PMR SPECIFIC QUERY: Fetch events for a single representative
         q = query(
           collection(db, "marketingEvents"),
           where("userId", "==", effectiveUserId),
@@ -95,57 +88,79 @@ export const useMarketingEvents = (active: boolean = true, selectedMonth?: strin
     const targetUserId = effectiveUserId || user?.uid;
     if (!targetUserId || !db) return;
     
-    const payload = { ...eventData, userId: targetUserId };
-    const sanitized = sanitizeData(payload);
+    const { proofPhoto, ...rest } = eventData;
+    const eventPayload = { ...rest, userId: targetUserId };
+    const sanitized = sanitizeData(eventPayload);
 
-    return addDoc(collection(db, "marketingEvents"), sanitized)
-      .then((docRef) => {
-        setEvents(prev => [{ id: docRef.id, ...sanitized } as MarketingEvent, ...prev]);
+    try {
+        const batch = writeBatch(db);
+        const mainDocRef = doc(collection(db, "marketingEvents"));
+        batch.set(mainDocRef, sanitized);
+
+        if (proofPhoto) {
+            const proofDocRef = doc(db, "marketingEvents", mainDocRef.id, "proofs", "data");
+            batch.set(proofDocRef, { proofPhoto, userId: targetUserId });
+        }
+
+        await batch.commit();
+        setEvents(prev => [{ id: mainDocRef.id, ...sanitized, proofPhoto } as MarketingEvent, ...prev]);
         toast({ title: "Event Logged" });
-      })
-      .catch(async (error) => {
+        return mainDocRef.id;
+    } catch (error: any) {
         errorEmitter.emit('permission-error', new FirestorePermissionError({
           path: 'marketingEvents',
           operation: 'create',
           requestResourceData: sanitized,
         }));
-      });
+    }
   };
 
   const updateEvent = async (event: MarketingEvent) => {
     if (!db) return;
-    const { id, ...data } = event;
+    const { id, proofPhoto, ...data } = event;
+    const targetUserId = data.userId || user?.uid;
     const docRef = doc(db, "marketingEvents", id);
     const sanitized = sanitizeData(data);
 
-    return updateDoc(docRef, sanitized)
-      .then(() => {
-        setEvents(prev => prev.map(e => e.id === id ? { ...e, ...sanitized } : e));
+    try {
+        const batch = writeBatch(db);
+        batch.update(docRef, sanitized);
+
+        if (proofPhoto) {
+            const proofDocRef = doc(db, "marketingEvents", id, "proofs", "data");
+            batch.set(proofDocRef, { proofPhoto, userId: targetUserId }, { merge: true });
+        }
+
+        await batch.commit();
+        setEvents(prev => prev.map(e => e.id === id ? { ...e, ...sanitized, proofPhoto } : e));
         toast({ title: "Event Updated" });
-      })
-      .catch(async (error) => {
+    } catch (error: any) {
         errorEmitter.emit('permission-error', new FirestorePermissionError({
           path: docRef.path,
           operation: 'update',
           requestResourceData: sanitized,
         }));
-      });
+    }
   };
 
   const deleteEvent = async (id: string) => {
     if (!db) return;
     const docRef = doc(db, "marketingEvents", id);
-    return deleteDoc(docRef)
-      .then(() => {
+    const proofDocRef = doc(db, "marketingEvents", id, "proofs", "data");
+    
+    try {
+        const batch = writeBatch(db);
+        batch.delete(docRef);
+        batch.delete(proofDocRef);
+        await batch.commit();
         setEvents(prev => prev.filter(e => e.id !== id));
         toast({ title: "Event Removed" });
-      })
-      .catch(async (error) => {
+    } catch (error: any) {
         errorEmitter.emit('permission-error', new FirestorePermissionError({
           path: docRef.path,
           operation: 'delete',
         }));
-      });
+    }
   };
 
   return { events, loading, fetchEvents, addEvent, updateEvent, deleteEvent };
