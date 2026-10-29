@@ -2,7 +2,7 @@
 
 import type { Doctor, Plan, NonCallDay, CoverageEntry, PlanningPermissionRequest, UserProfile } from "@/lib/types";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { format, parseISO, isSameMonth, isValid, startOfMonth, endOfMonth, isAfter, startOfDay, startOfToday, isSameDay, addMonths, subMonths } from "date-fns";
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { Calendar } from "@/components/ui/calendar";
@@ -229,7 +229,7 @@ export function PlanningCalendar({
     }, [allEntries, selectedDate]);
 
     const selectedDayStats = useMemo(() => {
-        if (!selectedDate) return { total: 0, covered: 0, planned: 0, unplanned: 0, frequencyPlotted: 0 };
+        if (!selectedDate) return { total: 0, covered: 0, planned: 0, unplanned: 0, frequencies: {} as Record<string, number> };
         const dateStr = format(selectedDate, 'yyyy-MM-dd');
         const dayPlans = plansByDate[dateStr] || [];
         const dayEntries = entriesByDate[dateStr] || [];
@@ -247,7 +247,7 @@ export function PlanningCalendar({
 
         let plannedAchievedCount = 0;
         let unplannedAchievedCount = 0;
-        let totalFrequencyPlotted = 0;
+        const frequencies: Record<string, number> = {};
 
         dayEntries.forEach(entry => {
             const matchingPlan = dayPlans.find(p => matchesPlan(entry, p));
@@ -262,15 +262,13 @@ export function PlanningCalendar({
             }
         });
 
-        // Calculate Frequency Plotted: Sum of targets (e.g. 2x + 4x + 1x = 7)
         dayPlans.forEach(p => {
             const doc = doctors.find(d => d.id === p.doctorId) || doctors.find(d => 
                 String(d.firstName || "").toLowerCase().trim() === String(p.doctorFirstName || "").toLowerCase().trim() &&
                 String(d.lastName || "").toLowerCase().trim() === String(p.doctorLastName || "").toLowerCase().trim()
             );
             if (doc?.frequency) {
-                const freqVal = parseInt(doc.frequency.replace('x', ''), 10) || 0;
-                totalFrequencyPlotted += freqVal;
+                frequencies[doc.frequency] = (frequencies[doc.frequency] || 0) + 1;
             }
         });
 
@@ -279,7 +277,7 @@ export function PlanningCalendar({
             covered: coveredCount,
             planned: plannedAchievedCount,
             unplanned: unplannedAchievedCount,
-            frequencyPlotted: totalFrequencyPlotted
+            frequencies
         };
     }, [selectedDate, plansByDate, entriesByDate, doctors]);
 
@@ -572,7 +570,6 @@ export function PlanningCalendar({
             const matchesSearch = !q || `${p.doctorFirstName} ${p.doctorLastName}`.toLowerCase().includes(q);
             const matchesFreq = listFreqFilter === "all" || doc?.frequency === listFreqFilter;
             
-            // Unify Case for Location matching
             const docLoc = (doc?.municipality || "").trim().toUpperCase();
             const matchesLoc = listLocFilter === "all" || docLoc === listLocFilter;
             
@@ -587,7 +584,6 @@ export function PlanningCalendar({
         const locs = new Set<string>();
         rawSelectedDayPlans.forEach(p => {
             const doc = doctors.find(d => d.id === p.doctorId);
-            // Unify Case by normalizing to upper case in the set
             if (doc?.municipality) locs.add(doc.municipality.trim().toUpperCase());
         });
         return Array.from(locs).sort();
@@ -661,7 +657,13 @@ export function PlanningCalendar({
                                 <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-primary/30 text-primary bg-primary/10">Covered: {selectedDayStats.covered}</Badge>
                                 <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-teal-500/30 text-teal-500 bg-teal-500/10">Planned Achieved: {selectedDayStats.planned}</Badge>
                                 <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-orange-500/30 text-orange-500 bg-orange-500/10">Unplanned Achieved: {selectedDayStats.unplanned}</Badge>
-                                <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-blue-500/30 text-blue-500 bg-blue-500/10">Frequency Plotted: {selectedDayStats.frequencyPlotted}</Badge>
+                                {Object.entries(selectedDayStats.frequencies)
+                                    .sort((a, b) => b[0].localeCompare(a[0]))
+                                    .map(([freq, count]) => (
+                                        <Badge key={freq} variant="outline" className="h-7 px-3 font-bold border-2 border-indigo-500/30 text-indigo-500 bg-indigo-500/10">
+                                            {freq}: {count}
+                                        </Badge>
+                                    ))}
                             </div>
                         </div>
                         <div className="flex gap-2">
@@ -780,7 +782,7 @@ export function PlanningCalendar({
                             <TableBody>
                                 {filteredSelectedDayPlans.length > 0 ? (
                                     filteredSelectedDayPlans.map((plan) => {
-                                        const doctor = (doctors || []).find(d => d.id === plan.doctorId) || (doctors || []).find(d => 
+                                        const doctor = (doctors || []).find(d => d.id === plan.doctorId) || doctors.find(d => 
                                             String(d.firstName || "").toLowerCase().trim() === String(plan.doctorFirstName || "").toLowerCase().trim() &&
                                             String(d.lastName || "").toLowerCase().trim() === String(plan.doctorLastName || "").toLowerCase().trim()
                                         );
