@@ -184,6 +184,7 @@ export const useOfflineSync = (
     if (includeSummary && userId && active) {
         const refDate = selectedMonth ? parseISO(selectedMonth + "-01") : new Date();
         const mEnd = endOfMonth(refDate).toISOString();
+        // COST OPTIMIZATION: Fetch ONLY the selected month unless Trend is manually toggled
         const sStart = (loadTrend ? startOfMonth(subMonths(refDate, 2)) : startOfMonth(refDate)).toISOString();
         fetchSummaryEntries(sStart, mEnd);
     }
@@ -305,7 +306,6 @@ export const useOfflineSync = (
             if (!auth?.currentUser) throw new Error("AUTH_EXPIRED");
 
             const { photos, signature, jointCallSignature, ...textData } = basePayload;
-            // ATOMIC SECURITY FIX: Include userId in the sub-document payload to satisfy simplified Security Rules
             const proofData = { photos, signature, jointCallSignature, userId: userId };
             
             const sanitizedText = sanitizePayload(textData);
@@ -327,7 +327,6 @@ export const useOfflineSync = (
         } catch (error: any) {
             console.error("Cloud Save Failed, falling back to local storage:", error);
             
-            // Only emit for technical debugging, don't crash
             errorEmitter.emit('permission-error', new FirestorePermissionError({
                 path: 'coverageEntries',
                 operation: 'create',
@@ -376,7 +375,6 @@ export const useOfflineSync = (
                 const deadline = getWeekFridayDeadline(coverageDate);
                 if (isAfter(new Date(), deadline)) {
                     expiredCount++;
-                    // Remove expired from queue immediately
                     failedIds.push(entry.id);
                     continue;
                 }
@@ -386,7 +384,6 @@ export const useOfflineSync = (
 
             const { id, isOffline, ...rawData } = entry as any;
             const { photos, signature, jointCallSignature, ...textData } = rawData;
-            // ATOMIC SECURITY FIX: Include userId in the sub-document payload
             const proofData = { photos, signature, jointCallSignature, userId: userId };
             
             const sanitizedText = sanitizePayload(textData);
@@ -495,7 +492,6 @@ export const useOfflineSync = (
         batch.update(docRef, { ...data, migrationStatus: 'optimized' });
         
         const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
-        // ATOMIC SECURITY FIX: Include userId in the sub-document payload
         batch.set(proofDocRef, { photos, signature, jointCallSignature, userId: userId }, { merge: true });
         
         await batch.commit();

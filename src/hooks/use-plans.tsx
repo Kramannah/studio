@@ -50,7 +50,6 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
     const fetchKey = `${user.uid}_${selectedMonth || 'current'}`;
     const now = Date.now();
     
-    // Wider Buffer: Fetch 3 months before and 3 months after to ensure full quarterly planning is visible
     if (!force && lastFetchedKeyRef.current === fetchKey && (now - lastFetchTimeRef.current < CACHE_TTL) && masterPlans.length > 0) {
         return;
     }
@@ -59,8 +58,9 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
     
     try {
       const refDate = selectedMonth ? parseISO(selectedMonth + "-01") : new Date();
-      const rangeStart = startOfMonth(subMonths(refDate, 3)).toISOString();
-      const rangeEnd = endOfMonth(addMonths(refDate, 3)).toISOString();
+      // COST OPTIMIZATION: Fetch ONLY the selected month
+      const rangeStart = startOfMonth(refDate).toISOString();
+      const rangeEnd = endOfMonth(refDate).toISOString();
       const interval = { start: parseISO(rangeStart), end: parseISO(rangeEnd) };
 
       const plansQuery = query(
@@ -69,7 +69,7 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
         where("plannedDate", ">=", rangeStart),
         where("plannedDate", "<=", rangeEnd),
         orderBy("plannedDate", "desc"),
-        limit(3000) // Increased limit for high-activity users
+        limit(3000)
       );
       
       const requestsQuery = query(

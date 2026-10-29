@@ -108,6 +108,7 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
 
     setLoadingIndividual(true);
     const refDate = parseISO(selectedMonth + "-01");
+    // COST OPTIMIZATION: Use strictly selected month unless LoadTrend is explicitly true
     const start = (loadTrend ? startOfMonth(subMonths(refDate, 3)) : startOfMonth(refDate)).toISOString();
     const end = endOfMonth(refDate).toISOString();
 
@@ -124,7 +125,6 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
             return await getDocs(q);
         } catch (err: any) {
             console.warn(`Resilient query triggered for ${collName}: ${err.message}`);
-            // FALLBACK: Increased limit to 5000 to ensure recent data isn't cut off for high-activity PMRs
             const fallbackQ = query(collection(db!, collName), where("userId", "==", uid), limit(5000));
             const snap = await getDocs(fallbackQ);
             const filtered = snap.docs.filter(doc => {
