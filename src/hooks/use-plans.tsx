@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { Plan, Doctor, PlanningPermissionRequest } from '@/lib/types';
 import { useToast } from "@/hooks/use-toast";
 import { db } from '@/lib/firebase';
-import { collection, addDoc, getDocs, query, where, deleteDoc, doc, writeBatch, limit } from 'firebase/firestore';
+import { collection, addDoc, getDocs, query, where, deleteDoc, doc, writeBatch, limit, orderBy } from 'firebase/firestore';
 import { isToday, isBefore, isAfter, startOfDay, startOfToday, isValid, parseISO, isWithinInterval, startOfMonth, endOfMonth, subMonths, addMonths, format } from 'date-fns';
 import { useAuth } from './use-auth';
 import { getMonthRangeISO, parseAnyDate, safeStorageSet } from '@/lib/utils';
@@ -12,7 +12,7 @@ import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 
 const PLANS_STORAGE_KEY = 'sfe-plans-v6';
-const CACHE_TTL = 15 * 60 * 1000; // Restored to 15 Minutes
+const CACHE_TTL = 15 * 60 * 1000; // 15 Minutes
 
 export const usePlans = (active: boolean = true, selectedMonth?: string) => {
   const { toast } = useToast();
@@ -50,6 +50,7 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
     const fetchKey = `${user.uid}_${selectedMonth || 'current'}`;
     const now = Date.now();
     
+    // Wider Buffer: Fetch 3 months before and 3 months after to ensure full quarterly planning is visible
     if (!force && lastFetchedKeyRef.current === fetchKey && (now - lastFetchTimeRef.current < CACHE_TTL) && masterPlans.length > 0) {
         return;
     }
@@ -58,8 +59,8 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
     
     try {
       const refDate = selectedMonth ? parseISO(selectedMonth + "-01") : new Date();
-      const rangeStart = startOfMonth(subMonths(refDate, 1)).toISOString();
-      const rangeEnd = endOfMonth(addMonths(refDate, 1)).toISOString();
+      const rangeStart = startOfMonth(subMonths(refDate, 3)).toISOString();
+      const rangeEnd = endOfMonth(addMonths(refDate, 3)).toISOString();
       const interval = { start: parseISO(rangeStart), end: parseISO(rangeEnd) };
 
       const plansQuery = query(
@@ -67,7 +68,8 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
         where("userId", "==", user.uid),
         where("plannedDate", ">=", rangeStart),
         where("plannedDate", "<=", rangeEnd),
-        limit(2000)
+        orderBy("plannedDate", "desc"),
+        limit(3000) // Increased limit for high-activity users
       );
       
       const requestsQuery = query(
@@ -78,8 +80,8 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
       
       const [plansSnapshot, requestsSnapshot] = await Promise.all([
         getDocs(plansQuery).catch(async (error) => {
-           console.warn("Plans fallback:", error.message);
-           const fallbackQ = query(collection(db, "plans"), where("userId", "==", user.uid), limit(2000));
+           console.warn("Plans optimized query failed, using resilient fallback:", error.message);
+           const fallbackQ = query(collection(db!, "plans"), where("userId", "==", user.uid), limit(5000));
            const snap = await getDocs(fallbackQ);
            
            const filtered = snap.docs
@@ -94,7 +96,10 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
         getDocs(requestsQuery),
       ]);
 
-      const plans = (plansSnapshot.docs || []).map((doc: any) => ({ id: doc.id, ...doc.data() } as Plan));
+      const plans = (plansSnapshot.docs || []).map((doc: any) => {
+          const data = typeof doc.data === 'function' ? doc.data() : doc;
+          return { id: doc.id, ...data } as Plan;
+      });
       const requests = (requestsSnapshot.docs || []).map(doc => ({ id: doc.id, ...doc.data() } as PlanningPermissionRequest));
       
       const sortedPlans = plans.sort((a, b) => (b.plannedDate || "").localeCompare(a.plannedDate || ""));
@@ -126,7 +131,6 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
   const addPlan = useCallback(async (doctor: Doctor, plannedDate: Date) => {
     if (!user || !db) return;
     
-    // VISIBILITY: Future visits are "planned", Today/Past are "unplanned"
     const callType = isAfter(startOfDay(plannedDate), startOfToday()) ? 'planned' : 'unplanned';
     
     const newPlan = {
@@ -140,7 +144,7 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
     
     addDoc(collection(db, "plans"), newPlan)
       .then((docRef) => {
-        setMasterPlans(prev => [...prev, {id: docRef.id, ...newPlan}]);
+        setMasterPlans(prev => [{id: docRef.id, ...newPlan}, ...prev]);
         toast({ title: "Scheduled" });
       })
       .catch(async (error) => {
@@ -151,7 +155,7 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
                 requestResourceData: newPlan,
             }));
         } else {
-            setOfflinePlans(prev => [...prev, { id: crypto.randomUUID(), ...newPlan }]);
+            setOfflinePlans(prev => [{ id: crypto.randomUUID(), ...newPlan }, ...prev]);
         }
       });
   }, [user, toast]);
@@ -161,7 +165,6 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
     const batch = writeBatch(db);
     const dateISO = plannedDate.toISOString();
     
-    // VISIBILITY: Future visits are "planned", Today/Past are "unplanned"
     const callType = isAfter(startOfDay(plannedDate), startOfToday()) ? 'planned' : 'unplanned';
     
     const newPlans: any[] = doctors.map(doctor => ({
@@ -179,7 +182,6 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
 
     return batch.commit()
       .then(() => {
-        setMasterPlans(prev => [...prev, ...newPlans.map((p, i) => ({ id: `new_${i}`, ...p }))]);
         toast({ title: "Visits Scheduled" });
         fetchData(true);
         return true;
@@ -231,7 +233,14 @@ export const usePlans = (active: boolean = true, selectedMonth?: string) => {
       });
   };
 
-  const allPlans = useMemo(() => [...masterPlans, ...offlinePlans], [masterPlans, offlinePlans]);
+  const allPlans = useMemo(() => {
+      // RELIABILITY: Deduplicate plans by ID to prevent ghosting or missing plotted calls
+      const uniqueMap = new Map<string, Plan>();
+      [...masterPlans, ...offlinePlans].forEach(p => {
+          if (p.id) uniqueMap.set(p.id, p);
+      });
+      return Array.from(uniqueMap.values());
+  }, [masterPlans, offlinePlans]);
 
   return { plans: allPlans, planningRequests, addPlan, addPlansBulk, removePlan, requestPlanningPermission, loading, fetchData };
 };

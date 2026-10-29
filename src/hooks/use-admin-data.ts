@@ -111,7 +111,7 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
     const start = (loadTrend ? startOfMonth(subMonths(refDate, 3)) : startOfMonth(refDate)).toISOString();
     const end = endOfMonth(refDate).toISOString();
 
-    const resilientGetDocs = async (collName: string, dateField: string, filterStart: string, filterEnd: string, docLimit = 1000) => {
+    const resilientGetDocs = async (collName: string, dateField: string, filterStart: string, filterEnd: string, docLimit = 3000) => {
         try {
             const q = query(
                 collection(db!, collName), 
@@ -123,9 +123,9 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
             );
             return await getDocs(q);
         } catch (err: any) {
-            console.warn(`Fallack query for ${collName} due to: ${err.message}`);
-            // FALLBACK: Query without complex filtering or sorting to bypass index issues
-            const fallbackQ = query(collection(db!, collName), where("userId", "==", uid), limit(docLimit));
+            console.warn(`Resilient query triggered for ${collName}: ${err.message}`);
+            // FALLBACK: Increased limit to 5000 to ensure recent data isn't cut off for high-activity PMRs
+            const fallbackQ = query(collection(db!, collName), where("userId", "==", uid), limit(5000));
             const snap = await getDocs(fallbackQ);
             const filtered = snap.docs.filter(doc => {
                 const val = String(doc.data()[dateField] || "");
@@ -141,24 +141,31 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
     try {
         let lastSource: 'cache' | 'server' = 'cache';
 
-        const fetchCollection = async (name: string, field: string, setter: (val: any[]) => void, docLimit = 1000) => {
+        const fetchCollection = async (name: string, field: string, setter: (val: any[]) => void, docLimit = 3000) => {
             const snap = await resilientGetDocs(name, field, start, end, docLimit);
             if (activeFetchIdRef.current === fetchId) {
-                const data = (snap.docs || []).map((d: any) => ({ id: d.id, ...d.data() }));
+                const data = (snap.docs || []).map((d: any) => {
+                    const docData = typeof d.data === 'function' ? d.data() : d;
+                    return { id: d.id, ...docData };
+                });
+                
                 if (name === 'coverageEntries') {
                     data.sort((a: any, b: any) => (b.coverageDate || b.submittedAt || "").localeCompare(a.coverageDate || a.submittedAt || ""));
                     lastSource = snap.metadata.fromCache ? 'cache' : 'server';
+                } else if (name === 'plans') {
+                    data.sort((a: any, b: any) => (b.plannedDate || "").localeCompare(a.plannedDate || ""));
                 }
+                
                 setter(data);
                 return data;
             }
             return [];
         };
 
-        const pEntries = fetchCollection("coverageEntries", "coverageDate", setIndividualEntries, includeSummary ? 1000 : 100);
-        const pPlans = fetchCollection("plans", "plannedDate", setIndividualPlans);
-        const pLogs = fetchCollection("timeLogs", "timeIn", setIndividualTimeLogs);
-        const pNcds = fetchCollection("nonCallDays", "date", setIndividualNonCallDays);
+        const pEntries = fetchCollection("coverageEntries", "coverageDate", setIndividualEntries, includeSummary ? 3000 : 500);
+        const pPlans = fetchCollection("plans", "plannedDate", setIndividualPlans, 3000);
+        const pLogs = fetchCollection("timeLogs", "timeIn", setIndividualTimeLogs, 1000);
+        const pNcds = fetchCollection("nonCallDays", "date", setIndividualNonCallDays, 500);
         
         let doctorsData: Doctor[] = [];
         if (!force && DOCTOR_MASTER_CACHE[uid] && (Date.now() - DOCTOR_MASTER_CACHE[uid].timestamp < CACHE_TTL)) {
