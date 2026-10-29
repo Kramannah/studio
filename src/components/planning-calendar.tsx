@@ -534,7 +534,7 @@ export function PlanningCalendar({
         return plansByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
     }, [selectedDate, plansByDate]);
 
-    const selectedDayNonCallDays = useMemo(() => {
+    const selectedDayNonCallActivity = useMemo(() => {
         if (!selectedDate) return [];
         return nonCallDaysByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
     }, [selectedDate, nonCallDaysByDate]);
@@ -557,7 +557,11 @@ export function PlanningCalendar({
 
             const matchesSearch = !q || `${p.doctorFirstName} ${p.doctorLastName}`.toLowerCase().includes(q);
             const matchesFreq = listFreqFilter === "all" || doc?.frequency === listFreqFilter;
-            const matchesLoc = listLocFilter === "all" || doc?.municipality === listLocFilter;
+            
+            // Unify Case for Location matching
+            const docLoc = (doc?.municipality || "").trim().toUpperCase();
+            const matchesLoc = listLocFilter === "all" || docLoc === listLocFilter;
+            
             const matchesType = listTypeFilter === "all" || p.callType === listTypeFilter;
             const matchesStatus = listStatusFilter === "all" || (listStatusFilter === "covered" ? isCovered : !isCovered);
 
@@ -569,16 +573,11 @@ export function PlanningCalendar({
         const locs = new Set<string>();
         rawSelectedDayPlans.forEach(p => {
             const doc = doctors.find(d => d.id === p.doctorId);
-            if (doc?.municipality) locs.add(doc.municipality);
+            // Unify Case by normalizing to upper case in the set
+            if (doc?.municipality) locs.add(doc.municipality.trim().toUpperCase());
         });
         return Array.from(locs).sort();
     }, [rawSelectedDayPlans, doctors]);
-
-    const selectedDayNonCallActivity = useMemo(() => {
-        if (!selectedDate) return [];
-        const dateStr = format(selectedDate, 'yyyy-MM-dd');
-        return nonCallDaysByDate[dateStr] || [];
-    }, [selectedDate, nonCallDaysByDate]);
 
     if (!mounted) return null;
 
@@ -680,7 +679,7 @@ export function PlanningCalendar({
                                 className="pl-9 h-10 border-2 rounded-lg"
                             />
                         </div>
-                        <Select value={listFreqFilter} onValueChange={setListFreqFreq => setListFreqFilter(setListFreqFreq)}>
+                        <Select value={listFreqFilter} onValueChange={setListFreqFilter}>
                             <SelectTrigger className="h-10 border-2 rounded-lg">
                                 <Target className="w-3.5 h-3.5 mr-2 opacity-50" />
                                 <SelectValue placeholder="Freq" />
