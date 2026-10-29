@@ -21,11 +21,11 @@ import {
 } from "lucide-react";
 import { collection, getDocs, query, where, limit, orderBy } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { parseAnyDate } from "@/lib/utils";
+import { parseAnyDate, isSimilarString } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
-import type { CoverageEntry, UserProfile } from "@/lib/types";
+import type { CoverageEntry, UserProfile, Doctor } from "@/lib/types";
 import * as XLSX from 'xlsx';
 import { useToast } from "@/hooks/use-toast";
 import { MANAGER_TEAMS, ADMIN_UIDS, ADMIN_EMAILS } from "@/lib/admins";
@@ -125,23 +125,31 @@ export function RawCoverageAudit({
             }
 
             const excelRows: any[] = [];
-            // HIGH SPEED BATCHING: 30 users per request (Firestore maximum for 'in' operator)
             const BATCH_SIZE = 30; 
             
+            const normalizeStr = (s?: string) => (s ?? "").toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
+
             for (let i = 0; i < targetUserIds.length; i += BATCH_SIZE) {
                 const batch = targetUserIds.slice(i, i + BATCH_SIZE);
                 
                 try {
-                    const q = query(
-                        collection(db!, "coverageEntries"),
-                        where("userId", "in", batch),
-                        where("coverageDate", ">=", rangeStart),
-                        where("coverageDate", "<=", rangeEnd),
-                        limit(15000)
-                    );
+                    const [batchSnap, doctorsSnap] = await Promise.all([
+                        getDocs(query(
+                            collection(db!, "coverageEntries"),
+                            where("userId", "in", batch),
+                            where("coverageDate", ">=", rangeStart),
+                            where("coverageDate", "<=", rangeEnd),
+                            limit(15000)
+                        )),
+                        getDocs(query(
+                            collection(db!, "doctors"), 
+                            where("userId", "in", batch), 
+                            limit(15000)
+                        ))
+                    ]);
                     
-                    const batchSnap = await getDocs(q);
-                    
+                    const batchDoctors = doctorsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Doctor));
+
                     batchSnap.docs.forEach(doc => {
                         const data = doc.data() as CoverageEntry;
                         const uid = data.userId;
@@ -159,6 +167,25 @@ export function RawCoverageAudit({
                         const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
                         if (!cDate || !isValid(cDate)) return;
 
+                        // Match doctor to find Frequency
+                        const userDoctors = batchDoctors.filter(d => d.userId === uid);
+                        const entryName = `${data.firstName || ""} ${data.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                        const entrySpec = normalizeStr(data.specialty);
+                        const entryClinic = normalizeStr(data.clinic);
+
+                        const matchedDoctor = userDoctors.find(m => {
+                            const mName = `${m.firstName || ""} ${m.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                            const mSpec = normalizeStr(m.specialty);
+                            const mClinic = normalizeStr(m.clinic);
+                            return mName === entryName && mSpec === entrySpec && mClinic === entryClinic;
+                        }) || userDoctors.find(m => {
+                            const mName = `${m.firstName || ""} ${m.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                            return mName === entryName;
+                        }) || userDoctors.find(m => {
+                            const mName = `${m.firstName || ""} ${m.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                            return isSimilarString(mName, entryName, 0.85);
+                        });
+
                         excelRows.push({
                             "District Manager": pmrManagerName,
                             "PMR Code": pmrCode,
@@ -166,6 +193,7 @@ export function RawCoverageAudit({
                             "Doctor Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
                             "Specialty": data.specialty || "N/A",
                             "Clinic/Hospital": data.clinic || "N/A",
+                            "Target Frequency": matchedDoctor?.frequency || "—",
                             "Coverage Date": format(cDate, "yyyy-MM-dd"),
                             "Time Captured": format(cDate, "HH:mm:ss"),
                             "Coverage Type": (data.coverageType || "inbase").toUpperCase(),
@@ -186,15 +214,20 @@ export function RawCoverageAudit({
                     });
                 } catch (e: any) {
                     console.error("Batch query error, attempting precision fallback:", e.message);
-                    // Fallback to individual concurrent queries if 'in' operator fails (unlikely)
                     await Promise.all(batch.map(async (uid) => {
-                        const s = await getDocs(query(
-                            collection(db!, "coverageEntries"), 
-                            where("userId", "==", uid), 
-                            where("coverageDate", ">=", rangeStart), 
-                            where("coverageDate", "<=", rangeEnd), 
-                            limit(2000)
-                        ));
+                        const [s, ds] = await Promise.all([
+                            getDocs(query(
+                                collection(db!, "coverageEntries"), 
+                                where("userId", "==", uid), 
+                                where("coverageDate", ">=", rangeStart), 
+                                where("coverageDate", "<=", rangeEnd), 
+                                limit(2000)
+                            )),
+                            getDocs(query(collection(db!, "doctors"), where("userId", "==", uid), limit(2000)))
+                        ]);
+
+                        const userDoctors = ds.docs.map(d => ({ id: d.id, ...d.data() } as Doctor));
+
                         s.docs.forEach(doc => {
                             const data = doc.data() as CoverageEntry;
                             const profile = userProfiles[uid];
@@ -210,6 +243,23 @@ export function RawCoverageAudit({
                             const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
                             if (!cDate || !isValid(cDate)) return;
 
+                            const entryName = `${data.firstName || ""} ${data.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                            const entrySpec = normalizeStr(data.specialty);
+                            const entryClinic = normalizeStr(data.clinic);
+
+                            const matchedDoctor = userDoctors.find(m => {
+                                const mName = `${m.firstName || ""} ${m.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                                const mSpec = normalizeStr(m.specialty);
+                                const mClinic = normalizeStr(m.clinic);
+                                return mName === entryName && mSpec === entrySpec && mClinic === entryClinic;
+                            }) || userDoctors.find(m => {
+                                const mName = `${m.firstName || ""} ${m.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                                return mName === entryName;
+                            }) || userDoctors.find(m => {
+                                const mName = `${m.firstName || ""} ${m.lastName || ""}`.toLowerCase().trim().replace(/\s+/g, ' ');
+                                return isSimilarString(mName, entryName, 0.85);
+                            });
+
                             excelRows.push({
                                 "District Manager": pmrManagerName,
                                 "PMR Code": pmrCode,
@@ -217,6 +267,7 @@ export function RawCoverageAudit({
                                 "Doctor Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
                                 "Specialty": data.specialty || "N/A",
                                 "Clinic/Hospital": data.clinic || "N/A",
+                                "Target Frequency": matchedDoctor?.frequency || "—",
                                 "Coverage Date": format(cDate, "yyyy-MM-dd"),
                                 "Time Captured": format(cDate, "HH:mm:ss"),
                                 "Coverage Type": (data.coverageType || "inbase").toUpperCase(),
@@ -247,7 +298,6 @@ export function RawCoverageAudit({
                 return;
             }
 
-            // Sort chronologically in memory before export
             excelRows.sort((a, b) => b["Coverage Date"].localeCompare(a["Coverage Date"]) || b["Time Captured"].localeCompare(a["Time Captured"]));
 
             const ws = XLSX.utils.json_to_sheet(excelRows);
