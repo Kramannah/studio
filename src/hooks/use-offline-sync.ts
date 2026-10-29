@@ -5,17 +5,13 @@ import type { CoverageEntry } from '@/lib/types';
 import { useToast } from "@/hooks/use-toast";
 import { db, auth } from '@/lib/firebase';
 import { collection, addDoc, getDocs, query, where, doc, deleteDoc, updateDoc, limit, orderBy, startAfter, getCountFromServer, QueryDocumentSnapshot, DocumentData, getDoc, setDoc, writeBatch } from 'firebase/firestore';
-import { safeStorageSet, parseAnyDate, getWeekFridayDeadline } from '@/lib/utils';
+import { safeStorageSet, parseAnyDate, getWeekFridayDeadline, getDeterministicEntryId } from '@/lib/utils';
 import { format, subMonths, startOfMonth, endOfMonth, isValid, parseISO, isAfter } from 'date-fns';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 
 const OFFLINE_ENTRIES_KEY = 'sfe-offline-coverage-entries-v3';
 const PAGE_SIZE = 10;
-
-const generateUniqueId = () => {
-    return `offline_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-};
 
 const sanitizePayload = (data: any): any => {
   const cleaned: any = {};
@@ -184,7 +180,6 @@ export const useOfflineSync = (
     if (includeSummary && userId && active) {
         const refDate = selectedMonth ? parseISO(selectedMonth + "-01") : new Date();
         const mEnd = endOfMonth(refDate).toISOString();
-        // COST OPTIMIZATION: Fetch ONLY the selected month unless Trend is manually toggled
         const sStart = (loadTrend ? startOfMonth(subMonths(refDate, 2)) : startOfMonth(refDate)).toISOString();
         fetchSummaryEntries(sStart, mEnd);
     }
@@ -301,6 +296,8 @@ export const useOfflineSync = (
       submittedAt: new Date().toISOString(),
     };
 
+    const entryId = getDeterministicEntryId(userId, entry.firstName || "", entry.lastName || "", entry.coverageDate || basePayload.submittedAt);
+
     if (isOnline) {
         try {
             if (!auth?.currentUser) throw new Error("AUTH_EXPIRED");
@@ -311,12 +308,12 @@ export const useOfflineSync = (
             const sanitizedText = sanitizePayload(textData);
             sanitizedText.migrationStatus = 'optimized';
             
-            const mainDocRef = doc(collection(db!, "coverageEntries"));
+            const mainDocRef = doc(db!, "coverageEntries", entryId);
             const batch = writeBatch(db!);
-            batch.set(mainDocRef, sanitizedText);
+            batch.set(mainDocRef, sanitizedText, { merge: true });
             
-            const proofDocRef = doc(db!, "coverageEntries", mainDocRef.id, "proofs", "data");
-            batch.set(proofDocRef, sanitizePayload(proofData));
+            const proofDocRef = doc(db!, "coverageEntries", entryId, "proofs", "data");
+            batch.set(proofDocRef, sanitizePayload(proofData), { merge: true });
             
             await batch.commit();
             
@@ -333,21 +330,22 @@ export const useOfflineSync = (
                 requestResourceData: basePayload,
             }));
 
-            saveEntryOffline(basePayload);
+            saveEntryOffline({ ...basePayload, id: entryId });
             toast({ title: "Working Offline", description: "Report saved to phone. It will sync automatically." });
             return false;
         }
     } else {
-        saveEntryOffline(basePayload);
+        saveEntryOffline({ ...basePayload, id: entryId });
         toast({ title: "Offline Save", description: "Report saved locally. No signal detected." });
         return false;
     }
   };
 
-  const saveEntryOffline = (newEntry: Omit<CoverageEntry, 'id'>) => {
-    const entryWithId = { ...newEntry, id: generateUniqueId() };
+  const saveEntryOffline = (entry: CoverageEntry) => {
     setOfflineEntries(prev => {
-        const next = [entryWithId, ...prev];
+        // Prevent local duplication by deterministic ID
+        const filtered = prev.filter(e => e.id !== entry.id);
+        const next = [entry, ...filtered];
         safeStorageSet(`${OFFLINE_ENTRIES_KEY}_${userId}`, JSON.stringify(next));
         return next;
     });
@@ -395,12 +393,14 @@ export const useOfflineSync = (
             }
             sanitizedText.submittedAt = finalSubmittedAt;
 
-            const mainDocRef = doc(collection(db!, "coverageEntries"));
+            // Use Deterministic ID to prevent duplication even if cloud response was lost previously
+            const entryId = id || getDeterministicEntryId(userId, entry.firstName || "", entry.lastName || "", entry.coverageDate || finalSubmittedAt);
+            const mainDocRef = doc(db!, "coverageEntries", entryId);
             const batch = writeBatch(db!);
-            batch.set(mainDocRef, sanitizedText);
+            batch.set(mainDocRef, sanitizedText, { merge: true });
             
-            const proofDocRef = doc(db!, "coverageEntries", mainDocRef.id, "proofs", "data");
-            batch.set(proofDocRef, sanitizePayload(proofData));
+            const proofDocRef = doc(db!, "coverageEntries", entryId, "proofs", "data");
+            batch.set(proofDocRef, sanitizePayload(proofData), { merge: true });
             
             await batch.commit();
             

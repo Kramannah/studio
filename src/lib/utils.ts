@@ -50,6 +50,19 @@ export function parseAnyDate(date: any): Date | null {
   return null;
 }
 
+/**
+ * Generates a unique, deterministic ID for a coverage report.
+ * Format: userId_firstName_lastName_YYYYMMDD
+ * This prevents duplicates at the database level.
+ */
+export function getDeterministicEntryId(userId: string, firstName: string, lastName: string, date: string) {
+    const d = parseAnyDate(date) || new Date();
+    const dateStr = format(d, "yyyyMMdd");
+    const cleanFirst = firstName.toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+    const cleanLast = lastName.toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+    return `${userId}_${cleanFirst}_${cleanLast}_${dateStr}`;
+}
+
 export const PH_HOLIDAYS: Record<string, string> = {
   // 2024 Holidays
   "2024-01-01": "New Year's Day",

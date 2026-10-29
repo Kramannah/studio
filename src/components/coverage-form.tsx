@@ -541,7 +541,7 @@ export function CoverageForm({
   };
 
   /**
-   * RELIABILITY UPDATE: onSubmit now awaits confirmation.
+   * RELIABILITY UPDATE: onSubmit now awaits confirmation and has strict submit locking.
    */
   async function onSubmit(values: z.infer<typeof formSchema>) {
     if (isSubmitting) return;
