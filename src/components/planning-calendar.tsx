@@ -1,10 +1,9 @@
-
 "use client"
 
 import type { Doctor, Plan, NonCallDay, CoverageEntry, PlanningPermissionRequest, UserProfile } from "@/lib/types";
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
-import { format, parseISO, isSameMonth, isValid, startOfMonth, isAfter, startOfDay, startOfToday, isSameDay, addMonths, subMonths } from "date-fns";
+import { format, parseISO, isSameMonth, isValid, startOfMonth, endOfMonth, isAfter, startOfDay, startOfToday, isSameDay, addMonths, subMonths } from "date-fns";
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { Calendar } from "@/components/ui/calendar";
 import { Badge } from "./ui/badge";
@@ -248,10 +247,10 @@ export function PlanningCalendar({
         const dayEntries = entriesByDate[dateStr] || [];
         
         const matchesPlan = (e: CoverageEntry, p: Plan) => {
-            const eFirst = String(e.firstName || "").toLowerCase().trim();
-            const eLast = String(e.lastName || "").toLowerCase().trim();
-            const pFirst = String(p.doctorFirstName || "").toLowerCase().trim();
-            const pLast = String(p.doctorLastName || "").toLowerCase().trim();
+            const eFirst = (e.firstName || "").toLowerCase().trim();
+            const eLast = (e.lastName || "").toLowerCase().trim();
+            const pFirst = (p.doctorFirstName || "").toLowerCase().trim();
+            const pLast = (p.doctorLastName || "").toLowerCase().trim();
             return eFirst === pFirst && eLast === pLast;
         };
 
@@ -546,6 +545,12 @@ export function PlanningCalendar({
         if (!selectedDate) return [];
         return plansByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
     }, [selectedDate, plansByDate]);
+
+    // Define Leave Activities for the selected date
+    const selectedDayNonCallDays = useMemo(() => {
+        if (!selectedDate) return [];
+        return nonCallDaysByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
+    }, [selectedDate, nonCallDaysByDate]);
 
     // Apply list search and filters
     const filteredSelectedDayPlans = useMemo(() => {
