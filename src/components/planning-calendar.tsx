@@ -121,14 +121,12 @@ export function PlanningCalendar({
     const [isNonCallDialogOpen, setIsNonCallDialogOpen] = useState(false);
     const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false);
     
-    // Search and Filter States for selected day's list
     const [listSearch, setListSearch] = useState("");
     const [listFreqFilter, setListFreqFilter] = useState<string>("all");
     const [listLocFilter, setListLocFilter] = useState<string>("all");
     const [listTypeFilter, setListTypeFilter] = useState<string>("all");
     const [listStatusFilter, setListStatusFilter] = useState<string>("all");
 
-    // Existing search states for ADD dialog
     const [doctorFilter, setDoctorFilter] = useState("");
     const [frequencyFilter, setFrequencyFilter] = useState<string>("all");
     
@@ -171,23 +169,13 @@ export function PlanningCalendar({
         return groups;
     }, [plans]);
     
-    // Frequency sum calculator for calendar day badges
-    const frequencySumByDate = useMemo(() => {
-        const sums: Record<string, number> = {};
+    const plannedCountByDate = useMemo(() => {
+        const counts: Record<string, number> = {};
         Object.entries(plansByDate).forEach(([dateStr, dayPlans]) => {
-            let sum = 0;
-            dayPlans.forEach(p => {
-                const doc = doctors.find(d => d.id === p.doctorId) || doctors.find(d => 
-                    String(d.firstName || "").toLowerCase().trim() === String(p.doctorFirstName || "").toLowerCase().trim() &&
-                    String(d.lastName || "").toLowerCase().trim() === String(p.doctorLastName || "").toLowerCase().trim()
-                );
-                const freqVal = parseInt(String(doc?.frequency || "0").replace('x', ''), 10) || 0;
-                sum += freqVal;
-            });
-            sums[dateStr] = sum;
+            counts[dateStr] = dayPlans.length;
         });
-        return sums;
-    }, [plansByDate, doctors]);
+        return counts;
+    }, [plansByDate]);
 
     const nonCallDaysByDate = useMemo(() => {
         const groups: Record<string, NonCallDay[]> = {};
@@ -546,13 +534,11 @@ export function PlanningCalendar({
         return plansByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
     }, [selectedDate, plansByDate]);
 
-    // Define Leave Activities for the selected date
     const selectedDayNonCallDays = useMemo(() => {
         if (!selectedDate) return [];
         return nonCallDaysByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
     }, [selectedDate, nonCallDaysByDate]);
 
-    // Apply list search and filters
     const filteredSelectedDayPlans = useMemo(() => {
         let result = rawSelectedDayPlans;
         const q = listSearch.toLowerCase().trim();
@@ -587,6 +573,12 @@ export function PlanningCalendar({
         });
         return Array.from(locs).sort();
     }, [rawSelectedDayPlans, doctors]);
+
+    const selectedDayNonCallActivity = useMemo(() => {
+        if (!selectedDate) return [];
+        const dateStr = format(selectedDate, 'yyyy-MM-dd');
+        return nonCallDaysByDate[dateStr] || [];
+    }, [selectedDate, nonCallDaysByDate]);
 
     if (!mounted) return null;
 
@@ -626,13 +618,13 @@ export function PlanningCalendar({
                             components={{
                                 DayContent: ({ date, activeModifiers }) => {
                                     const dateString = format(date, 'yyyy-MM-dd');
-                                    const freqSum = frequencySumByDate[dateString];
+                                    const pCount = plannedCountByDate[dateString];
                                     return (
                                         <div className="relative flex items-center justify-center w-full h-full">
                                             {date.getDate()}
-                                            {freqSum > 0 && !activeModifiers?.nonCall && (
-                                                <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground font-black shadow-sm" title={`Frequency Sum: ${freqSum}`}>
-                                                    {freqSum}
+                                            {pCount > 0 && !activeModifiers?.nonCall && (
+                                                <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground font-black shadow-sm" title={`Total Scheduled: ${pCount}`}>
+                                                    {pCount}
                                                 </span>
                                             )}
                                         </div>
@@ -726,7 +718,7 @@ export function PlanningCalendar({
                         </Select>
                     </div>
 
-                    {(selectedDayNonCallDays.length > 0 || selectedHoliday) && (
+                    {(selectedDayNonCallActivity.length > 0 || selectedHoliday) && (
                         <div className="space-y-3">
                             {selectedHoliday && (
                                 <div className="flex items-center justify-between gap-4 bg-orange-500/5 border-2 border-orange-500/20 p-3 rounded-xl">
@@ -736,7 +728,7 @@ export function PlanningCalendar({
                                     </div>
                                 </div>
                             )}
-                            {selectedDayNonCallDays.map((day) => (
+                            {selectedDayNonCallActivity.map((day) => (
                                 <div key={day.id} className="flex items-center justify-between gap-4 bg-orange-500/5 border-2 border-orange-500/20 p-3 rounded-xl">
                                     <div className="flex items-center gap-4">
                                         <StatusIcon status={day.status} />
