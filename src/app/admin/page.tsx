@@ -30,6 +30,7 @@ import { format, parseISO } from 'date-fns';
 
 import { UserDashboard } from '@/components/user-dashboard';
 import { CallPerformanceSummary } from '@/components/call-performance-summary';
+import { RawCoverageAudit } from '@/components/raw-coverage-audit';
 import { SampleInventoryAudit } from '@/components/sample-inventory-audit';
 import { useDoctors } from '@/hooks/use-doctors';
 import { Q4AllocationView } from '@/components/q4-allocation-view';
@@ -441,23 +442,30 @@ export default function AdminPage() {
                     )}
 
                     {canSeePerformance && (
-                        <>
-                            <TabsContent value="performance">
-                                <CallPerformanceSummary 
-                                    userProfiles={profiles}
-                                    currentUserId={user?.uid}
-                                    isSuperAdmin={true}
-                                />
-                            </TabsContent>
-                            <TabsContent value="samples-audit">
-                                <SampleInventoryAudit 
-                                    userProfiles={profiles}
-                                />
-                            </TabsContent>
-                            <TabsContent value="inventory-mgmt">
-                                <Q4AllocationView readOnly={false} />
-                            </TabsContent>
-                        </>
+                        <TabsContent value="performance" className="space-y-12">
+                            <CallPerformanceSummary 
+                                userProfiles={profiles}
+                                currentUserId={user?.uid}
+                                isSuperAdmin={true}
+                            />
+                            <RawCoverageAudit 
+                                userProfiles={profiles}
+                            />
+                        </TabsContent>
+                    )}
+                    
+                    {canSeePerformance && (
+                        <TabsContent value="samples-audit">
+                            <SampleInventoryAudit 
+                                userProfiles={profiles}
+                            />
+                        </TabsContent>
+                    )}
+
+                    {canSeePerformance && (
+                        <TabsContent value="inventory-mgmt">
+                            <Q4AllocationView readOnly={false} />
+                        </TabsContent>
                     )}
 
                     {isSuperAdmin && (

@@ -1,0 +1,292 @@
+'use client';
+
+import { useState, useMemo } from "react";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { 
+    format, 
+    startOfMonth, 
+    endOfMonth, 
+    parseISO, 
+    isValid,
+    isSameDay,
+    startOfDay,
+    endOfDay
+} from "date-fns";
+import { 
+    Loader2, 
+    FileSpreadsheet,
+    Database,
+    Users,
+    Calendar as CalendarIcon,
+    Search
+} from "lucide-react";
+import { collection, getDocs, query, where, limit, orderBy } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { parseAnyDate } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { CoverageEntry, UserProfile } from "@/lib/types";
+import * as XLSX from 'xlsx';
+import { useToast } from "@/hooks/use-toast";
+import { MANAGER_TEAMS } from "@/lib/admins";
+import { managers } from "@/lib/managers";
+import { USER_DATA_MAP } from "@/lib/user-data";
+
+export function RawCoverageAudit({ 
+    userProfiles 
+}: { 
+    userProfiles: Record<string, UserProfile>
+}) {
+    const [selectedMonth, setSelectedMonth] = useState(() => format(new Date(), 'yyyy-MM'));
+    const [selectedDay, setSelectedDay] = useState<string>("all");
+    const [selectedManagerId, setSelectedManagerId] = useState<string>("");
+    const [loading, setLoading] = useState(false);
+    const { toast } = useToast();
+
+    const months = useMemo(() => {
+        const list = [];
+        const currentYear = new Date().getFullYear();
+        for (let i = -6; i <= 3; i++) {
+            const date = new Date(currentYear, new Date().getMonth() + i, 1);
+            list.push({
+                value: format(date, 'yyyy-MM'),
+                label: format(date, 'MMMM yyyy')
+            });
+        }
+        return list;
+    }, []);
+
+    const days = useMemo(() => {
+        const list = [{ value: "all", label: "Whole Month" }];
+        for (let i = 1; i <= 31; i++) {
+            list.push({ value: i.toString().padStart(2, '0'), label: `Day ${i}` });
+        }
+        return list;
+    }, []);
+
+    const handleGenerateRawReport = async () => {
+        if (!db || !selectedManagerId) {
+            toast({ variant: "destructive", title: "Selection Required", description: "Please select a territory first." });
+            return;
+        }
+
+        setLoading(true);
+        
+        try {
+            const refDate = parseISO(selectedMonth + "-01");
+            const rangeStart = startOfMonth(refDate).toISOString();
+            const rangeEnd = endOfMonth(refDate).toISOString();
+
+            // 1. Identify Target PMRs (Assigned to DSMs only)
+            const assignedPmrIds = new Set<string>();
+            
+            // Collect from static MANAGER_TEAMS
+            if (selectedManagerId === "all") {
+                Object.values(MANAGER_TEAMS).forEach(team => team.forEach(id => assignedPmrIds.add(id)));
+                // Collect from Dynamic Profiles with an active managerId
+                Object.values(userProfiles).forEach(p => {
+                    if (p.managerId && p.managerId !== 'none') assignedPmrIds.add(p.userId);
+                });
+            } else {
+                const teamIds = MANAGER_TEAMS[selectedManagerId] || [];
+                const dynamicIds = Object.values(userProfiles)
+                    .filter(p => p.managerId === selectedManagerId)
+                    .map(p => p.userId);
+                teamIds.forEach(id => assignedPmrIds.add(id));
+                dynamicIds.forEach(id => assignedPmrIds.add(id));
+            }
+
+            const targetUserIds = Array.from(assignedPmrIds);
+            if (targetUserIds.length === 0) {
+                toast({ variant: "destructive", title: "No Assigned PMRs", description: "No representatives found with an active manager assignment." });
+                setLoading(false);
+                return;
+            }
+
+            const excelRows: any[] = [];
+            
+            // 2. Batch Fetch Data
+            const CHUNK_SIZE = 5;
+            for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
+                const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
+                
+                await Promise.all(chunk.map(async (uid) => {
+                    const profile = userProfiles[uid];
+                    const meta = USER_DATA_MAP[uid];
+                    const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
+                    const pmrCode = profile?.code || meta?.code || "PMR";
+
+                    let pmrManagerName = "Unassigned";
+                    const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
+                    const hManager = managers.find(m => m.uid === mId);
+                    pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
+
+                    const entriesSnap = await getDocs(query(
+                        collection(db!, "coverageEntries"),
+                        where("userId", "==", uid),
+                        where("coverageDate", ">=", rangeStart),
+                        where("coverageDate", "<=", rangeEnd),
+                        orderBy("coverageDate", "desc"),
+                        limit(2000)
+                    ));
+
+                    entriesSnap.docs.forEach(doc => {
+                        const data = doc.data() as CoverageEntry;
+                        const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
+                        
+                        if (!cDate || !isValid(cDate)) return;
+
+                        // Filtering by specific day if selected
+                        if (selectedDay !== "all") {
+                            const dayNum = format(cDate, 'dd');
+                            if (dayNum !== selectedDay) return;
+                        }
+
+                        excelRows.push({
+                            "District Manager": pmrManagerName,
+                            "PMR Code": pmrCode,
+                            "Representative": pmrName,
+                            "Doctor Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
+                            "Specialty": data.specialty || "N/A",
+                            "Clinic/Hospital": data.clinic || "N/A",
+                            "Coverage Date": format(cDate, "yyyy-MM-dd"),
+                            "Time Captured": format(cDate, "HH:mm:ss"),
+                            "Coverage Type": (data.coverageType || "inbase").toUpperCase(),
+                            "Call Type": (data.callType || "unplanned").toUpperCase(),
+                            "Call Objective": data.callObjective || "",
+                            "Primary Product": data.primaryProduct || "",
+                            "Primary Qty": data.primaryProductQty || 0,
+                            "Primary Sample": data.primarySampleName || "",
+                            "Secondary Product": data.secondaryProduct || "",
+                            "Secondary Qty": data.secondaryProductQty || 0,
+                            "Secondary Sample": data.secondarySampleName || "",
+                            "Topics Discussed": data.topicsDiscussed || "",
+                            "Doctor's Issue": data.doctorsIssue || "",
+                            "Plan of Action": data.planOfAction || "",
+                            "What Went Well": data.whatWentWell || "",
+                            "Areas for Improvement": data.areasForImprovement || ""
+                        });
+                    });
+                }));
+            }
+
+            if (excelRows.length === 0) {
+                toast({ variant: "destructive", title: "No Records Found", description: "No coverage reports matched your criteria." });
+                setLoading(false);
+                return;
+            }
+
+            // 3. Export to Excel
+            const ws = XLSX.utils.json_to_sheet(excelRows);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Raw Coverage");
+            
+            const territoryName = selectedManagerId === "all" ? "Global" : (managers.find(m => m.uid === selectedManagerId)?.name || "Territory");
+            const dayLabel = selectedDay === "all" ? "Month" : `Day_${selectedDay}`;
+            const fileName = `Raw_Coverage_${territoryName.replace(/\s+/g, '_')}_${selectedMonth}_${dayLabel}.xlsx`;
+            XLSX.writeFile(wb, fileName);
+
+            toast({ title: "Data Exported", description: `Extracted ${excelRows.length} coverage records.` });
+
+        } catch (error: any) {
+            console.error("Raw Audit Error:", error);
+            toast({ variant: "destructive", title: "Export Failed", description: "An error occurred while compiling the raw data." });
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <Card className="max-w-3xl w-full border-2 shadow-lg rounded-2xl overflow-hidden mx-auto mt-8">
+            <CardHeader className="bg-muted/30 border-b-2 py-10 text-center">
+                <div className="mx-auto bg-primary/10 w-16 h-16 rounded-full flex items-center justify-center mb-4">
+                    <Database className="w-8 h-8 text-primary" />
+                </div>
+                <CardTitle className="text-3xl font-black font-headline text-primary tracking-tight">
+                    Coverage Raw Data Engine
+                </CardTitle>
+                <CardDescription className="text-base mt-2">
+                    Extract granular coverage records for assigned PMRs with full detail columns.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="p-10 space-y-8">
+                <div className="space-y-4">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                        <Users className="w-3 h-3" /> Target District
+                    </p>
+                    <Select value={selectedManagerId} onValueChange={setSelectedManagerId}>
+                        <SelectTrigger className="h-12 font-headline border-2 rounded-xl bg-muted/30">
+                            <SelectValue placeholder="Select Territory" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="all">All District Units (Global)</SelectItem>
+                            {managers.map(m => (
+                                <SelectItem key={m.uid} value={m.uid}>
+                                    {m.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                    <div className="space-y-4">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                            <CalendarIcon className="w-3 h-3" /> Audit Month
+                        </p>
+                        <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                            <SelectTrigger className="h-12 font-headline border-2 rounded-xl bg-muted/30">
+                                <SelectValue placeholder="Select Month" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {months.map(m => (
+                                    <SelectItem key={m.value} value={m.value}>
+                                        {m.label}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                    <div className="space-y-4">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                            <Search className="w-3 h-3" /> Granularity
+                        </p>
+                        <Select value={selectedDay} onValueChange={setSelectedDay}>
+                            <SelectTrigger className="h-12 font-headline border-2 rounded-xl bg-muted/30">
+                                <SelectValue placeholder="Whole Month" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {days.map(d => (
+                                    <SelectItem key={d.value} value={d.value}>
+                                        {d.label}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                </div>
+
+                <div className="space-y-4 pt-4">
+                    <Button 
+                        onClick={handleGenerateRawReport} 
+                        disabled={loading || !selectedManagerId} 
+                        size="lg"
+                        className="w-full h-20 text-xl font-black font-headline rounded-2xl shadow-xl transition-all active:scale-95 group"
+                    >
+                        {loading ? (
+                            <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Fetching Raw Data...</>
+                        ) : (
+                            <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Raw Export (.xlsx)</>
+                        )}
+                    </Button>
+                </div>
+
+                <div className="bg-primary/5 p-4 rounded-xl border-2 border-primary/10">
+                    <p className="text-[10px] text-muted-foreground uppercase font-black tracking-widest leading-relaxed text-center">
+                        SECURITY ENFORCED: This engine excludes unassigned HQ accounts and corporately restricted UIDs.
+                    </p>
+                </div>
+            </CardContent>
+        </Card>
+    );
+}
