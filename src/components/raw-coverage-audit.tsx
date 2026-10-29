@@ -74,16 +74,38 @@ export function RawCoverageAudit({
         
         try {
             const refDate = parseISO(selectedMonth + "-01");
-            const rangeStart = startOfMonth(refDate).toISOString();
-            const rangeEnd = endOfMonth(refDate).toISOString();
+            
+            // OPTIMIZATION: Narrow the query range based on selected day
+            let rangeStart: string;
+            let rangeEnd: string;
+
+            if (selectedDay === "all") {
+                rangeStart = startOfMonth(refDate).toISOString();
+                rangeEnd = endOfMonth(refDate).toISOString();
+            } else {
+                const dayInt = parseInt(selectedDay);
+                const dayDate = new Date(refDate.getFullYear(), refDate.getMonth(), dayInt);
+                
+                // Safety check for months shorter than 31 days
+                if (dayDate.getMonth() !== refDate.getMonth()) {
+                    toast({ 
+                        variant: "destructive", 
+                        title: "Invalid Date", 
+                        description: `Day ${selectedDay} does not exist in ${format(refDate, 'MMMM')}.` 
+                    });
+                    setLoading(false);
+                    return;
+                }
+
+                rangeStart = startOfDay(dayDate).toISOString();
+                rangeEnd = endOfDay(dayDate).toISOString();
+            }
 
             // 1. Identify Target PMRs (Assigned to DSMs only)
             const assignedPmrIds = new Set<string>();
             
-            // Collect from static MANAGER_TEAMS
             if (selectedManagerId === "all") {
                 Object.values(MANAGER_TEAMS).forEach(team => team.forEach(id => assignedPmrIds.add(id)));
-                // Collect from Dynamic Profiles with an active managerId
                 Object.values(userProfiles).forEach(p => {
                     if (p.managerId && p.managerId !== 'none') assignedPmrIds.add(p.userId);
                 });
@@ -135,12 +157,6 @@ export function RawCoverageAudit({
                         const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
                         
                         if (!cDate || !isValid(cDate)) return;
-
-                        // Filtering by specific day if selected
-                        if (selectedDay !== "all") {
-                            const dayNum = format(cDate, 'dd');
-                            if (dayNum !== selectedDay) return;
-                        }
 
                         excelRows.push({
                             "District Manager": pmrManagerName,
