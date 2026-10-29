@@ -28,7 +28,7 @@ import { Progress } from "@/components/ui/progress";
 import type { CoverageEntry, NonCallDay, UserProfile, Plan, Doctor } from "@/lib/types";
 import * as XLSX from 'xlsx';
 import { useToast } from "@/hooks/use-toast";
-import { MANAGER_TEAMS } from "@/lib/admins";
+import { MANAGER_TEAMS, ADMIN_UIDS, ADMIN_EMAILS } from "@/lib/admins";
 import { managers } from "@/lib/managers";
 import { USER_DATA_MAP } from "@/lib/user-data";
 
@@ -101,7 +101,8 @@ export function CallPerformanceSummary({
 
             const normalizeStr = (s?: string) => (s ?? "").toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
 
-            const CHUNK_SIZE = 5;
+            // INCREASED CONCURRENCY: Process 12 users at once for balanced high-speed auditing
+            const CHUNK_SIZE = 12;
             for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
                 const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
                 
@@ -369,9 +370,9 @@ export function CallPerformanceSummary({
                     <CardContent className="p-4 flex items-start gap-3">
                         <Info className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                         <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">High-Speed Mode</p>
+                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Batch Optimization</p>
                             <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                The engine processes 5 representatives at a time. Removing historical trends has further optimized generation speed.
+                                The engine processes 12 representatives simultaneously. High-speed concurrency ensures faster audits for large territories.
                             </p>
                         </div>
                     </CardContent>
