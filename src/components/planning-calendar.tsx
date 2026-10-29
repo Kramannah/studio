@@ -1,3 +1,4 @@
+
 "use client"
 
 import type { Doctor, Plan, NonCallDay, CoverageEntry, PlanningPermissionRequest, UserProfile } from "@/lib/types";
@@ -20,7 +21,10 @@ import {
   FileSpreadsheet, 
   Filter, 
   RotateCcw, 
-  Search 
+  Search,
+  MapPin,
+  Target,
+  UserCheck
 } from "lucide-react";
 import {
   Dialog,
@@ -117,8 +121,18 @@ export function PlanningCalendar({
     const [isAddPlanDialogOpen, setIsAddPlanDialogOpen] = useState(false);
     const [isNonCallDialogOpen, setIsNonCallDialogOpen] = useState(false);
     const [isUnlockDialogOpen, setIsUnlockDialogOpen] = useState(false);
+    
+    // Search and Filter States for selected day's list
+    const [listSearch, setListSearch] = useState("");
+    const [listFreqFilter, setListFreqFilter] = useState<string>("all");
+    const [listLocFilter, setListLocFilter] = useState<string>("all");
+    const [listTypeFilter, setListTypeFilter] = useState<string>("all");
+    const [listStatusFilter, setListStatusFilter] = useState<string>("all");
+
+    // Existing search states for ADD dialog
     const [doctorFilter, setDoctorFilter] = useState("");
     const [frequencyFilter, setFrequencyFilter] = useState<string>("all");
+    
     const [selectedDoctorIds, setSelectedDoctorIds] = useState<Set<string>>(new Set());
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
@@ -158,6 +172,24 @@ export function PlanningCalendar({
         return groups;
     }, [plans]);
     
+    // Frequency sum calculator for calendar day badges
+    const frequencySumByDate = useMemo(() => {
+        const sums: Record<string, number> = {};
+        Object.entries(plansByDate).forEach(([dateStr, dayPlans]) => {
+            let sum = 0;
+            dayPlans.forEach(p => {
+                const doc = doctors.find(d => d.id === p.doctorId) || doctors.find(d => 
+                    String(d.firstName || "").toLowerCase().trim() === String(p.doctorFirstName || "").toLowerCase().trim() &&
+                    String(d.lastName || "").toLowerCase().trim() === String(p.doctorLastName || "").toLowerCase().trim()
+                );
+                const freqVal = parseInt(String(doc?.frequency || "0").replace('x', ''), 10) || 0;
+                sum += freqVal;
+            });
+            sums[dateStr] = sum;
+        });
+        return sums;
+    }, [plansByDate, doctors]);
+
     const nonCallDaysByDate = useMemo(() => {
         const groups: Record<string, NonCallDay[]> = {};
         (nonCallDays || []).forEach(item => {
@@ -378,7 +410,6 @@ export function PlanningCalendar({
                 const dayHeaderRow = currentRow + 1;
                 const subHeaderRow = dayHeaderRow + 1;
                 
-                // DYNAMIC ADJUSTMENT: Find max rows needed for this week block
                 const maxPlansInWeek = Math.max(...[0,1,2,3,4].map(d => plansByWeekAndDay[wIdx][d].length));
                 const maxRowsForWeek = Math.max(16, maxPlansInWeek);
 
@@ -429,7 +460,6 @@ export function PlanningCalendar({
                     }
                 });
 
-                // Increment currentRow based on dynamic expansion
                 currentRow += 3 + maxRowsForWeek + 1 + 4 + 1; 
             });
 
@@ -512,15 +542,46 @@ export function PlanningCalendar({
 
     const selectedHoliday = useMemo(() => selectedDate ? getHolidayName(selectedDate) : null, [selectedDate]);
     
-    const selectedDayPlans = useMemo(() => {
+    const rawSelectedDayPlans = useMemo(() => {
         if (!selectedDate) return [];
         return plansByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
     }, [selectedDate, plansByDate]);
 
-    const selectedDayNonCallDays = useMemo(() => {
-        if (!selectedDate) return [];
-        return nonCallDaysByDate[format(selectedDate, 'yyyy-MM-dd')] || [];
-    }, [selectedDate, nonCallDaysByDate]);
+    // Apply list search and filters
+    const filteredSelectedDayPlans = useMemo(() => {
+        let result = rawSelectedDayPlans;
+        const q = listSearch.toLowerCase().trim();
+        const dateStr = selectedDate ? format(selectedDate, 'yyyy-MM-dd') : "";
+
+        return result.filter(p => {
+            const doc = doctors.find(d => d.id === p.doctorId) || doctors.find(d => 
+                String(d.firstName || "").toLowerCase().trim() === String(p.doctorFirstName || "").toLowerCase().trim() &&
+                String(d.lastName || "").toLowerCase().trim() === String(p.doctorLastName || "").toLowerCase().trim()
+            );
+
+            const isCovered = (entriesByDate[dateStr] || []).some(e => 
+                String(e.firstName || "").toLowerCase().trim() === String(p.doctorFirstName || "").toLowerCase().trim() && 
+                String(e.lastName || "").toLowerCase().trim() === String(p.doctorLastName || "").toLowerCase().trim()
+            );
+
+            const matchesSearch = !q || `${p.doctorFirstName} ${p.doctorLastName}`.toLowerCase().includes(q);
+            const matchesFreq = listFreqFilter === "all" || doc?.frequency === listFreqFilter;
+            const matchesLoc = listLocFilter === "all" || doc?.municipality === listLocFilter;
+            const matchesType = listTypeFilter === "all" || p.callType === listTypeFilter;
+            const matchesStatus = listStatusFilter === "all" || (listStatusFilter === "covered" ? isCovered : !isCovered);
+
+            return matchesSearch && matchesFreq && matchesLoc && matchesType && matchesStatus;
+        });
+    }, [rawSelectedDayPlans, listSearch, listFreqFilter, listLocFilter, listTypeFilter, listStatusFilter, doctors, entriesByDate, selectedDate]);
+
+    const availableLocations = useMemo(() => {
+        const locs = new Set<string>();
+        rawSelectedDayPlans.forEach(p => {
+            const doc = doctors.find(d => d.id === p.doctorId);
+            if (doc?.municipality) locs.add(doc.municipality);
+        });
+        return Array.from(locs).sort();
+    }, [rawSelectedDayPlans, doctors]);
 
     if (!mounted) return null;
 
@@ -560,13 +621,13 @@ export function PlanningCalendar({
                             components={{
                                 DayContent: ({ date, activeModifiers }) => {
                                     const dateString = format(date, 'yyyy-MM-dd');
-                                    const count = plansByDate[dateString]?.length;
+                                    const freqSum = frequencySumByDate[dateString];
                                     return (
                                         <div className="relative flex items-center justify-center w-full h-full">
                                             {date.getDate()}
-                                            {count && !activeModifiers?.nonCall && (
-                                                <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground font-black shadow-sm">
-                                                    {count}
+                                            {freqSum > 0 && !activeModifiers?.nonCall && (
+                                                <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground font-black shadow-sm" title={`Frequency Sum: ${freqSum}`}>
+                                                    {freqSum}
                                                 </span>
                                             )}
                                         </div>
@@ -612,6 +673,54 @@ export function PlanningCalendar({
                         </div>
                     </div>
 
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 bg-muted/10 p-3 rounded-xl border border-dashed">
+                        <div className="relative lg:col-span-2">
+                            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                            <Input 
+                                placeholder="Search doctor name..." 
+                                value={listSearch} 
+                                onChange={(e) => setListSearch(e.target.value)} 
+                                className="pl-9 h-10 border-2 rounded-lg"
+                            />
+                        </div>
+                        <Select value={listFreqFilter} onValueChange={setListFreqFreq => setListFreqFilter(setListFreqFreq)}>
+                            <SelectTrigger className="h-10 border-2 rounded-lg">
+                                <Target className="w-3.5 h-3.5 mr-2 opacity-50" />
+                                <SelectValue placeholder="Freq" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Frequencies</SelectItem>
+                                <SelectItem value="1x">1x</SelectItem>
+                                <SelectItem value="2x">2x</SelectItem>
+                                <SelectItem value="3x">3x</SelectItem>
+                                <SelectItem value="4x">4x</SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <Select value={listLocFilter} onValueChange={setListLocFilter}>
+                            <SelectTrigger className="h-10 border-2 rounded-lg">
+                                <MapPin className="w-3.5 h-3.5 mr-2 opacity-50" />
+                                <SelectValue placeholder="Location" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Locations</SelectItem>
+                                {availableLocations.map(loc => (
+                                    <SelectItem key={loc} value={loc}>{loc}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <Select value={listStatusFilter} onValueChange={setListStatusFilter}>
+                            <SelectTrigger className="h-10 border-2 rounded-lg">
+                                <UserCheck className="w-3.5 h-3.5 mr-2 opacity-50" />
+                                <SelectValue placeholder="Status" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All Status</SelectItem>
+                                <SelectItem value="covered">Covered</SelectItem>
+                                <SelectItem value="not-covered">Not Covered</SelectItem>
+                            </SelectContent>
+                        </Select>
+                    </div>
+
                     {(selectedDayNonCallDays.length > 0 || selectedHoliday) && (
                         <div className="space-y-3">
                             {selectedHoliday && (
@@ -651,14 +760,15 @@ export function PlanningCalendar({
                                 <TableRow className="bg-muted/50 h-14">
                                     <TableHead className="font-bold">Doctor</TableHead>
                                     <TableHead className="font-bold">Location</TableHead>
+                                    <TableHead className="font-bold text-center">Freq</TableHead>
                                     <TableHead className="font-bold">Call Type</TableHead>
                                     <TableHead className="font-bold">Status</TableHead>
                                     <TableHead className="text-right font-bold">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {selectedDayPlans.length > 0 ? (
-                                    selectedDayPlans.map((plan) => {
+                                {filteredSelectedDayPlans.length > 0 ? (
+                                    filteredSelectedDayPlans.map((plan) => {
                                         const doctor = (doctors || []).find(d => d.id === plan.doctorId) || (doctors || []).find(d => 
                                             String(d.firstName || "").toLowerCase().trim() === String(plan.doctorFirstName || "").toLowerCase().trim() &&
                                             String(d.lastName || "").toLowerCase().trim() === String(plan.doctorLastName || "").toLowerCase().trim()
@@ -677,6 +787,9 @@ export function PlanningCalendar({
                                                     </Button>
                                                 </TableCell>
                                                 <TableCell>{doctor?.municipality || "—"}</TableCell>
+                                                <TableCell className="text-center">
+                                                    {doctor?.frequency && <Badge variant="outline" className="font-mono text-[10px] font-black">{doctor.frequency}</Badge>}
+                                                </TableCell>
                                                 <TableCell>
                                                     <Badge variant="secondary" className="capitalize text-[10px] font-bold">
                                                         {plan.callType || 'unplanned'}
@@ -694,7 +807,7 @@ export function PlanningCalendar({
                                         )
                                     })
                                 ) : (
-                                    <TableRow><TableCell colSpan={5} className="h-32 text-center text-muted-foreground italic">No visits planned for this day.</TableCell></TableRow>
+                                    <TableRow><TableCell colSpan={6} className="h-32 text-center text-muted-foreground italic">No visits match your search/filters.</TableCell></TableRow>
                                 )}
                             </TableBody>
                         </Table>
