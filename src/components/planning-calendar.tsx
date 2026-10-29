@@ -229,7 +229,7 @@ export function PlanningCalendar({
     }, [allEntries, selectedDate]);
 
     const selectedDayStats = useMemo(() => {
-        if (!selectedDate) return { total: 0, covered: 0, planned: 0, unplanned: 0 };
+        if (!selectedDate) return { total: 0, covered: 0, planned: 0, unplanned: 0, frequencyPlotted: 0 };
         const dateStr = format(selectedDate, 'yyyy-MM-dd');
         const dayPlans = plansByDate[dateStr] || [];
         const dayEntries = entriesByDate[dateStr] || [];
@@ -247,6 +247,7 @@ export function PlanningCalendar({
 
         let plannedAchievedCount = 0;
         let unplannedAchievedCount = 0;
+        let totalFrequencyPlotted = 0;
 
         dayEntries.forEach(entry => {
             const matchingPlan = dayPlans.find(p => matchesPlan(entry, p));
@@ -261,13 +262,26 @@ export function PlanningCalendar({
             }
         });
 
+        // Calculate Frequency Plotted: Sum of targets (e.g. 2x + 4x + 1x = 7)
+        dayPlans.forEach(p => {
+            const doc = doctors.find(d => d.id === p.doctorId) || doctors.find(d => 
+                String(d.firstName || "").toLowerCase().trim() === String(p.doctorFirstName || "").toLowerCase().trim() &&
+                String(d.lastName || "").toLowerCase().trim() === String(p.doctorLastName || "").toLowerCase().trim()
+            );
+            if (doc?.frequency) {
+                const freqVal = parseInt(doc.frequency.replace('x', ''), 10) || 0;
+                totalFrequencyPlotted += freqVal;
+            }
+        });
+
         return {
             total,
             covered: coveredCount,
             planned: plannedAchievedCount,
-            unplanned: unplannedAchievedCount
+            unplanned: unplannedAchievedCount,
+            frequencyPlotted: totalFrequencyPlotted
         };
-    }, [selectedDate, plansByDate, entriesByDate]);
+    }, [selectedDate, plansByDate, entriesByDate, doctors]);
 
     const filteredDoctorsForSearch = useMemo(() => {
         const q = (doctorFilter ?? "").toString().toLowerCase().trim();
@@ -647,6 +661,7 @@ export function PlanningCalendar({
                                 <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-primary/30 text-primary bg-primary/10">Covered: {selectedDayStats.covered}</Badge>
                                 <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-teal-500/30 text-teal-500 bg-teal-500/10">Planned Achieved: {selectedDayStats.planned}</Badge>
                                 <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-orange-500/30 text-orange-500 bg-orange-500/10">Unplanned Achieved: {selectedDayStats.unplanned}</Badge>
+                                <Badge variant="outline" className="h-7 px-3 font-bold border-2 border-blue-500/30 text-blue-500 bg-blue-500/10">Frequency Plotted: {selectedDayStats.frequencyPlotted}</Badge>
                             </div>
                         </div>
                         <div className="flex gap-2">
