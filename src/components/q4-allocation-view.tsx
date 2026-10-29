@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Progress } from "@/components/ui/progress";
 import { 
     PackagePlus, 
     FileDown, 
@@ -63,6 +64,7 @@ export function Q4AllocationView({ readOnly = false, userId }: Q4AllocationViewP
     const [search, setSearch] = useState('');
     const [isUploading, setIsUploading] = useState(false);
     const [isExportingAll, setIsExportingAll] = useState(false);
+    const [exportProgress, setExportProgress] = useState(0);
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [currentPage, setCurrentPage] = useState(1);
     const [mounted, setMounted] = useState(false);
@@ -217,12 +219,10 @@ export function Q4AllocationView({ readOnly = false, userId }: Q4AllocationViewP
     const handleDownloadAllPMRData = async () => {
         if (!db) return;
         setIsExportingAll(true);
+        setExportProgress(0);
         
         try {
-            // OPTIMIZATION: Switched from annual to quarterly targeting to reduce egress.
             const startOfQuarter = getStartOfQuarterISO();
-            const startOfQuarterDate = parseISO(startOfQuarter);
-
             const [overridesSnap, samplesSnap] = await Promise.all([
                 getDocs(query(collection(db, "individualAllocations"), limit(5000))),
                 getDocs(query(collection(db, "marketingSamples"), limit(1000)))
@@ -244,9 +244,8 @@ export function Q4AllocationView({ readOnly = false, userId }: Q4AllocationViewP
             const usageMap = new Map<string, Map<string, number>>(); 
             const pmrProfiles = Object.values(profiles).filter(p => p.role === 'PMR' || !p.role);
             let totalFetchedRecords = 0;
+            let processedCount = 0;
 
-            // OPTIMIZATION: Switched to sequential per-PMR queries. 
-            // This ensures 100% data integrity for every user while avoiding blind global document scans.
             for (const pmr of pmrProfiles) {
                 const userUsage = new Map<string, number>();
                 let lastUserDoc = null;
@@ -289,12 +288,13 @@ export function Q4AllocationView({ readOnly = false, userId }: Q4AllocationViewP
                     if (userSnap.docs.length < 500) finishedUser = true;
                 }
                 usageMap.set(pmr.userId, userUsage);
+                processedCount++;
+                setExportProgress(Math.round((processedCount / pmrProfiles.length) * 100));
             }
 
             const exportRows: any[] = [];
             pmrProfiles.forEach(pmr => {
                 const userUsage = usageMap.get(pmr.userId);
-                
                 globalSamples.forEach(sample => {
                     const overrideKey = `${pmr.userId}_${sample.id}`;
                     const allocated = overridesMap.has(overrideKey) ? overridesMap.get(overrideKey)! : sample.qty;
@@ -333,6 +333,7 @@ export function Q4AllocationView({ readOnly = false, userId }: Q4AllocationViewP
             toast({ variant: "destructive", title: "Export Failed", description: "The server timed out while aggregating organization data." });
         } finally {
             setIsExportingAll(false);
+            setExportProgress(0);
         }
     };
 
@@ -513,6 +514,19 @@ export function Q4AllocationView({ readOnly = false, userId }: Q4AllocationViewP
         <div className="space-y-8 animate-in fade-in duration-500">
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                 <div className={cn("space-y-6", readOnly ? "lg:col-span-3" : "lg:col-span-2")}>
+                    {isExportingAll && (
+                        <Card className="border-2 border-primary/30 bg-primary/5 p-4 animate-in slide-in-from-top-2 duration-300">
+                            <div className="space-y-3">
+                                <div className="flex justify-between items-center text-xs font-black uppercase tracking-widest text-primary">
+                                    <span className="flex items-center gap-2"><Loader2 className="w-3 h-3 animate-spin" /> Compiling Organization Audit</span>
+                                    <span>{exportProgress}%</span>
+                                </div>
+                                <Progress value={exportProgress} className="h-2" />
+                                <p className="text-[9px] text-muted-foreground italic">Aggregating consumption records across all territories. This may take a minute...</p>
+                            </div>
+                        </Card>
+                    )}
+
                     <Card className="border-2 shadow-lg overflow-hidden">
                         <CardHeader className="bg-muted/30 border-b pb-6">
                             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

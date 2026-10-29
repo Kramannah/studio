@@ -16,18 +16,18 @@ import {
 import { 
     Loader2, 
     FileSpreadsheet,
-    Package,
-    CheckCircle2,
-    Info,
-    Users,
     Pill,
-    ArrowRight
+    Users,
+    ArrowRight,
+    Info,
+    CheckCircle2
 } from "lucide-react";
 import { collection, getDocs, query, where, limit } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { parseAnyDate, getStartOfYearISO } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Progress } from "@/components/ui/progress";
 import type { CoverageEntry, UserProfile } from "@/lib/types";
 import * as XLSX from 'xlsx';
 import { useToast } from "@/hooks/use-toast";
@@ -44,6 +44,7 @@ export function SampleInventoryAudit({
     const [endMonth, setEndMonth] = useState(() => format(new Date(), 'yyyy-MM'));
     const [selectedManagerId, setSelectedManagerId] = useState<string>("");
     const [loading, setLoading] = useState(false);
+    const [progress, setProgress] = useState(0);
     const { toast } = useToast();
 
     const months = useMemo(() => {
@@ -74,6 +75,7 @@ export function SampleInventoryAudit({
         }
 
         setLoading(true);
+        setProgress(0);
         
         try {
             const monthsInRange = eachMonthOfInterval({ start: startDate, end: endDate });
@@ -102,7 +104,6 @@ export function SampleInventoryAudit({
                 return;
             }
 
-            // 1. Fetch Master Inventory & Overrides
             const [samplesSnap, overridesSnap] = await Promise.all([
                 getDocs(query(collection(db, "marketingSamples"), limit(1000))),
                 getDocs(query(collection(db, "individualAllocations"), limit(5000)))
@@ -122,86 +123,90 @@ export function SampleInventoryAudit({
             });
 
             const excelRows: any[] = [];
+            const CHUNK_SIZE = 5;
+            
+            for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
+                const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
+                
+                await Promise.all(chunk.map(async (uid) => {
+                    const entriesSnap = await getDocs(query(
+                        collection(db!, "coverageEntries"), 
+                        where("userId", "==", uid), 
+                        where("coverageDate", ">=", yearStartStr),
+                        limit(5000)
+                    ));
 
-            // 2. Process PMRs
-            for (const uid of targetUserIds) {
-                const entriesSnap = await getDocs(query(
-                    collection(db, "coverageEntries"), 
-                    where("userId", "==", uid), 
-                    where("coverageDate", ">=", yearStartStr),
-                    limit(5000)
-                ));
+                    const profile = userProfiles[uid];
+                    const meta = USER_DATA_MAP[uid];
+                    const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
+                    const pmrCode = profile?.code || meta?.code || "PMR";
 
-                const profile = userProfiles[uid];
-                const meta = USER_DATA_MAP[uid];
-                const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
-                const pmrCode = profile?.code || meta?.code || "PMR";
+                    let pmrManagerName = "Unassigned";
+                    const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
+                    const hManager = managers.find(m => m.uid === mId);
+                    pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
 
-                let pmrManagerName = "Unassigned";
-                const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
-                const hManager = managers.find(m => m.uid === mId);
-                pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
+                    const entries = entriesSnap.docs.map(d => d.data() as CoverageEntry);
 
-                // Pre-process usage by month for this user
-                const entries = entriesSnap.docs.map(d => d.data() as CoverageEntry);
+                    for (const currentMonthDate of monthsInRange) {
+                        const monthStart = startOfMonth(currentMonthDate);
+                        const monthEnd = endOfMonth(currentMonthDate);
+                        const monthLabel = format(currentMonthDate, 'MMMM yyyy');
 
-                for (const currentMonthDate of monthsInRange) {
-                    const monthStart = startOfMonth(currentMonthDate);
-                    const monthEnd = endOfMonth(currentMonthDate);
-                    const monthLabel = format(currentMonthDate, 'MMMM yyyy');
+                        const userMonthlyUsage: Record<string, number> = {};
+                        const userCumulativeUsage: Record<string, number> = {};
 
-                    const userMonthlyUsage: Record<string, number> = {};
-                    const userCumulativeUsage: Record<string, number> = {};
+                        entries.forEach(data => {
+                            const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
+                            if (!cDate || !isAfter(cDate, yearStartDate)) return;
 
-                    entries.forEach(data => {
-                        const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
-                        if (!cDate || !isAfter(cDate, yearStartDate)) return;
+                            const isThisMonth = isSameMonth(cDate, currentMonthDate);
+                            const isCumulative = cDate <= monthEnd;
 
-                        const isThisMonth = isSameMonth(cDate, currentMonthDate);
-                        const isCumulative = cDate <= monthEnd;
-
-                        const process = (name?: string, qty?: number) => {
-                            const key = String(name ?? "").toLowerCase().trim();
-                            if (!key) return;
-                            const qVal = Math.round(Number(qty || 0));
-                            if (!isNaN(qVal) && qVal !== 0) {
-                                if (isCumulative) {
-                                    userCumulativeUsage[key] = (userCumulativeUsage[key] || 0) + qVal;
+                            const process = (name?: string, qty?: number) => {
+                                const key = String(name ?? "").toLowerCase().trim();
+                                if (!key) return;
+                                const qVal = Math.round(Number(qty || 0));
+                                if (!isNaN(qVal) && qVal !== 0) {
+                                    if (isCumulative) {
+                                        userCumulativeUsage[key] = (userCumulativeUsage[key] || 0) + qVal;
+                                    }
+                                    if (isThisMonth) {
+                                        userMonthlyUsage[key] = (userMonthlyUsage[key] || 0) + qVal;
+                                    }
                                 }
-                                if (isThisMonth) {
-                                    userMonthlyUsage[key] = (userMonthlyUsage[key] || 0) + qVal;
-                                }
+                            };
+
+                            process(data.primarySampleName, data.primaryProductQty);
+                            process(data.secondarySampleName, data.secondaryProductQty);
+                            data.reminderProducts?.forEach(rp => rp?.sampleName && process(rp.sampleName, rp.quantity));
+                        });
+
+                        globalSamples.forEach(sample => {
+                            const overrideKey = `${uid}_${sample.id}`;
+                            const allocated = overridesMap.has(overrideKey) ? overridesMap.get(overrideKey)! : sample.qty;
+                            const usedInMonth = userMonthlyUsage[sample.name.toLowerCase()] || 0;
+                            const usedCumulative = userCumulativeUsage[sample.name.toLowerCase()] || 0;
+                            const balance = Math.max(0, allocated - usedCumulative);
+
+                            if (allocated > 0 || usedInMonth > 0 || usedCumulative > 0) {
+                                excelRows.push({
+                                    "District Manager": pmrManagerName,
+                                    "Employee Code": pmrCode,
+                                    "Representative": pmrName,
+                                    "Category": sample.group,
+                                    "Material": sample.name,
+                                    "Allocated Qty": allocated,
+                                    "Used In Month": usedInMonth,
+                                    "Remaining Balance": balance,
+                                    "Audit Month": monthLabel
+                                });
                             }
-                        };
+                        });
+                    }
+                }));
 
-                        process(data.primarySampleName, data.primaryProductQty);
-                        process(data.secondarySampleName, data.secondaryProductQty);
-                        data.reminderProducts?.forEach(rp => rp?.sampleName && process(rp.sampleName, rp.quantity));
-                    });
-
-                    globalSamples.forEach(sample => {
-                        const overrideKey = `${uid}_${sample.id}`;
-                        const allocated = overridesMap.has(overrideKey) ? overridesMap.get(overrideKey)! : sample.qty;
-                        const usedInMonth = userMonthlyUsage[sample.name.toLowerCase()] || 0;
-                        const usedCumulative = userCumulativeUsage[sample.name.toLowerCase()] || 0;
-                        const balance = Math.max(0, allocated - usedCumulative);
-
-                        // Only include rows if there's any activity or allocation to report
-                        if (allocated > 0 || usedInMonth > 0 || usedCumulative > 0) {
-                            excelRows.push({
-                                "District Manager": pmrManagerName,
-                                "Employee Code": pmrCode,
-                                "Representative": pmrName,
-                                "Category": sample.group,
-                                "Material": sample.name,
-                                "Allocated Qty": allocated,
-                                "Used In Month": usedInMonth,
-                                "Remaining Balance": balance,
-                                "Audit Month": monthLabel
-                            });
-                        }
-                    });
-                }
+                setProgress(Math.round((Math.min(i + CHUNK_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
             }
 
             if (excelRows.length === 0) {
@@ -226,6 +231,7 @@ export function SampleInventoryAudit({
             toast({ variant: "destructive", title: "Export Failed", description: "An error occurred while compiling the inventory data." });
         } finally {
             setLoading(false);
+            setProgress(0);
         }
     };
 
@@ -312,6 +318,16 @@ export function SampleInventoryAudit({
                                 <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Range Report (.xlsx)</>
                             )}
                         </Button>
+                        
+                        {loading && (
+                            <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
+                                <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-primary">
+                                    <span>Scanning Territory Bag Balances</span>
+                                    <span>{progress}%</span>
+                                </div>
+                                <Progress value={progress} className="h-2" />
+                            </div>
+                        )}
                     </div>
                 </CardContent>
             </Card>

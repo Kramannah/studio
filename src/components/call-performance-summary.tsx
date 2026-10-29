@@ -24,6 +24,7 @@ import { db } from "@/lib/firebase";
 import { parseAnyDate, isSimilarString } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Progress } from "@/components/ui/progress";
 import type { CoverageEntry, NonCallDay, UserProfile, Plan, Doctor } from "@/lib/types";
 import * as XLSX from 'xlsx';
 import { useToast } from "@/hooks/use-toast";
@@ -41,6 +42,7 @@ export function CallPerformanceSummary({
     const [selectedMonth, setSelectedMonth] = useState(() => format(new Date(), 'yyyy-MM'));
     const [selectedManagerId, setSelectedManagerId] = useState<string>("");
     const [loading, setLoading] = useState(false);
+    const [progress, setProgress] = useState(0);
     const { toast } = useToast();
 
     const months = useMemo(() => {
@@ -62,17 +64,16 @@ export function CallPerformanceSummary({
             return;
         }
         setLoading(true);
+        setProgress(0);
         
         try {
             const refDate = parseISO(selectedMonth + "-01");
             const monthStart = startOfMonth(refDate);
             const monthEnd = endOfMonth(refDate);
 
-            // Fetch only the selected month
             const queryStart = subDays(monthStart, 1).toISOString();
             const queryEnd = addDays(monthEnd, 1).toISOString();
 
-            // Determine Target Users
             const allPmrIds = new Set<string>();
             if (selectedManagerId === "all") {
                 Object.values(MANAGER_TEAMS).forEach(team => team.forEach(id => allPmrIds.add(id)));
@@ -100,7 +101,6 @@ export function CallPerformanceSummary({
 
             const normalizeStr = (s?: string) => (s ?? "").toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
 
-            // Balanced Parallel Batching: 5 users at a time
             const CHUNK_SIZE = 5;
             for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
                 const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
@@ -116,7 +116,6 @@ export function CallPerformanceSummary({
                     const hManager = managers.find(m => m.uid === mId);
                     pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
 
-                    // Fetch data for this specific user in the current month
                     const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
                         getDocs(query(
                             collection(db!, "coverageEntries"), 
@@ -260,6 +259,8 @@ export function CallPerformanceSummary({
                         });
                     });
                 }));
+
+                setProgress(Math.round((Math.min(i + CHUNK_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
             }
 
             const wb = XLSX.utils.book_new();
@@ -281,6 +282,7 @@ export function CallPerformanceSummary({
             toast({ variant: "destructive", title: "Export Failed", description: "The server timed out or data was temporarily unavailable." });
         } finally {
             setLoading(false);
+            setProgress(0);
         }
     };
 
@@ -348,6 +350,16 @@ export function CallPerformanceSummary({
                                 <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Audit (.xlsx)</>
                             )}
                         </Button>
+                        
+                        {loading && (
+                            <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
+                                <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-primary">
+                                    <span>Processing Organization Data</span>
+                                    <span>{progress}%</span>
+                                </div>
+                                <Progress value={progress} className="h-2" />
+                            </div>
+                        )}
                     </div>
                 </CardContent>
             </Card>

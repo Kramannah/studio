@@ -8,7 +8,6 @@ import {
     endOfMonth, 
     parseISO, 
     isValid,
-    isSameDay,
     startOfDay,
     endOfDay
 } from "date-fns";
@@ -25,6 +24,7 @@ import { db } from "@/lib/firebase";
 import { parseAnyDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Progress } from "@/components/ui/progress";
 import type { CoverageEntry, UserProfile } from "@/lib/types";
 import * as XLSX from 'xlsx';
 import { useToast } from "@/hooks/use-toast";
@@ -41,6 +41,7 @@ export function RawCoverageAudit({
     const [selectedDay, setSelectedDay] = useState<string>("all");
     const [selectedManagerId, setSelectedManagerId] = useState<string>("");
     const [loading, setLoading] = useState(false);
+    const [progress, setProgress] = useState(0);
     const { toast } = useToast();
 
     const months = useMemo(() => {
@@ -71,11 +72,11 @@ export function RawCoverageAudit({
         }
 
         setLoading(true);
+        setProgress(0);
         
         try {
             const refDate = parseISO(selectedMonth + "-01");
             
-            // OPTIMIZATION: Narrow the query range based on selected day
             let rangeStart: string;
             let rangeEnd: string;
 
@@ -86,7 +87,6 @@ export function RawCoverageAudit({
                 const dayInt = parseInt(selectedDay);
                 const dayDate = new Date(refDate.getFullYear(), refDate.getMonth(), dayInt);
                 
-                // Safety check for months shorter than 31 days
                 if (dayDate.getMonth() !== refDate.getMonth()) {
                     toast({ 
                         variant: "destructive", 
@@ -101,7 +101,6 @@ export function RawCoverageAudit({
                 rangeEnd = endOfDay(dayDate).toISOString();
             }
 
-            // 1. Identify Target PMRs (Assigned to DSMs only)
             const assignedPmrIds = new Set<string>();
             
             if (selectedManagerId === "all") {
@@ -126,9 +125,8 @@ export function RawCoverageAudit({
             }
 
             const excelRows: any[] = [];
-            
-            // 2. Batch Fetch Data
             const CHUNK_SIZE = 5;
+            
             for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
                 const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
                 
@@ -184,6 +182,8 @@ export function RawCoverageAudit({
                         });
                     });
                 }));
+
+                setProgress(Math.round((Math.min(i + CHUNK_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
             }
 
             if (excelRows.length === 0) {
@@ -192,7 +192,6 @@ export function RawCoverageAudit({
                 return;
             }
 
-            // 3. Export to Excel
             const ws = XLSX.utils.json_to_sheet(excelRows);
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, "Raw Coverage");
@@ -209,6 +208,7 @@ export function RawCoverageAudit({
             toast({ variant: "destructive", title: "Export Failed", description: "An error occurred while compiling the raw data." });
         } finally {
             setLoading(false);
+            setProgress(0);
         }
     };
 
@@ -290,11 +290,21 @@ export function RawCoverageAudit({
                         className="w-full h-20 text-xl font-black font-headline rounded-2xl shadow-xl transition-all active:scale-95 group"
                     >
                         {loading ? (
-                            <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Fetching Raw Data...</>
+                            <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Batch Processing...</>
                         ) : (
                             <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Raw Export (.xlsx)</>
                         )}
                     </Button>
+                    
+                    {loading && (
+                        <div className="space-y-2 animate-in fade-in slide-in-from-top-2 duration-300">
+                            <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-primary">
+                                <span>Processing Organization Records</span>
+                                <span>{progress}%</span>
+                            </div>
+                            <Progress value={progress} className="h-2" />
+                        </div>
+                    )}
                 </div>
 
                 <div className="bg-primary/5 p-4 rounded-xl border-2 border-primary/10">
