@@ -108,10 +108,10 @@ export function CallPerformanceSummary({
                 
                 // Fetch shared data for the batch
                 const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
-                    getDocs(query(collection(db!, "coverageEntries"), where("userId", "in", batch), where("coverageDate", ">=", queryStart), where("coverageDate", "<=", queryEnd), limit(15000))),
+                    getDocs(query(collection(db!, "coverageEntries"), where("userId", "in", batch), where("coverageDate", ">=", queryStart), where("coverageDate", "<=", queryEnd), limit(10000))),
                     getDocs(query(collection(db!, "nonCallDays"), where("userId", "in", batch), where("date", ">=", queryStart), where("date", "<=", queryEnd), limit(5000))),
-                    getDocs(query(collection(db!, "plans"), where("userId", "in", batch), where("plannedDate", ">=", queryStart), where("plannedDate", "<=", queryEnd), limit(15000))),
-                    getDocs(query(collection(db!, "doctors"), where("userId", "in", batch), limit(15000)))
+                    getDocs(query(collection(db!, "plans"), where("userId", "in", batch), where("plannedDate", ">=", queryStart), where("plannedDate", "<=", queryEnd), limit(10000))),
+                    getDocs(query(collection(db!, "doctors"), where("userId", "in", batch), limit(10000)))
                 ]);
 
                 // Sort results back into per-user buckets in memory

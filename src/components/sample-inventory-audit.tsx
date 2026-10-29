@@ -91,7 +91,7 @@ export function SampleInventoryAudit({
                     .filter(p => p.managerId === selectedManagerId)
                     .map(p => p.userId);
                 teamIds.forEach(id => allPmrIds.add(id));
-                dynamicIds.forEach(id => allPmrIds.add(id));
+                dynamicIds.forEach(id => addPmrIds.add(id));
             }
 
             const targetUserIds = Array.from(allPmrIds);
@@ -130,7 +130,7 @@ export function SampleInventoryAudit({
                     collection(db!, "coverageEntries"), 
                     where("userId", "in", batch), 
                     where("coverageDate", ">=", yearStartStr),
-                    limit(15000)
+                    limit(10000)
                 ));
 
                 const batchEntries = entriesSnap.docs.map(d => d.data() as CoverageEntry);

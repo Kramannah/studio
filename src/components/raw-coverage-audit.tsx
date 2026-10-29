@@ -139,12 +139,12 @@ export function RawCoverageAudit({
                             where("userId", "in", batch),
                             where("coverageDate", ">=", rangeStart),
                             where("coverageDate", "<=", rangeEnd),
-                            limit(15000)
+                            limit(10000)
                         )),
                         getDocs(query(
                             collection(db!, "doctors"), 
                             where("userId", "in", batch), 
-                            limit(15000)
+                            limit(10000)
                         ))
                     ]);
                     
