@@ -101,12 +101,27 @@ export function CallPerformanceSummary({
 
             const normalizeStr = (s?: string) => (s ?? "").toLowerCase().trim().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ');
 
-            // INCREASED CONCURRENCY: Process 12 users at once for balanced high-speed auditing
-            const CHUNK_SIZE = 12;
-            for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
-                const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
+            // HIGH SPEED BATCHING: Process 30 users in a single 'IN' query request
+            const BATCH_SIZE = 30;
+            for (let i = 0; i < targetUserIds.length; i += BATCH_SIZE) {
+                const batch = targetUserIds.slice(i, i + BATCH_SIZE);
                 
-                await Promise.all(chunk.map(async (uid) => {
+                // Fetch shared data for the batch
+                const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
+                    getDocs(query(collection(db!, "coverageEntries"), where("userId", "in", batch), where("coverageDate", ">=", queryStart), where("coverageDate", "<=", queryEnd), limit(15000))),
+                    getDocs(query(collection(db!, "nonCallDays"), where("userId", "in", batch), where("date", ">=", queryStart), where("date", "<=", queryEnd), limit(5000))),
+                    getDocs(query(collection(db!, "plans"), where("userId", "in", batch), where("plannedDate", ">=", queryStart), where("plannedDate", "<=", queryEnd), limit(15000))),
+                    getDocs(query(collection(db!, "doctors"), where("userId", "in", batch), limit(15000)))
+                ]);
+
+                // Sort results back into per-user buckets in memory
+                const batchEntries = entriesSnap.docs.map(d => d.data() as CoverageEntry);
+                const batchNCDs = ncdSnap.docs.map(d => d.data() as NonCallDay);
+                const batchPlans = plansSnap.docs.map(d => d.data() as Plan);
+                const batchDoctors = doctorsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Doctor));
+
+                // Process each user in the batch
+                batch.forEach(uid => {
                     const profile = userProfiles[uid];
                     const meta = USER_DATA_MAP[uid];
                     const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
@@ -117,35 +132,10 @@ export function CallPerformanceSummary({
                     const hManager = managers.find(m => m.uid === mId);
                     pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
 
-                    const [entriesSnap, ncdSnap, plansSnap, doctorsSnap] = await Promise.all([
-                        getDocs(query(
-                            collection(db!, "coverageEntries"), 
-                            where("userId", "==", uid),
-                            where("coverageDate", ">=", queryStart), 
-                            where("coverageDate", "<=", queryEnd), 
-                            limit(1000)
-                        )),
-                        getDocs(query(
-                            collection(db!, "nonCallDays"), 
-                            where("userId", "==", uid),
-                            where("date", ">=", queryStart), 
-                            where("date", "<=", queryEnd), 
-                            limit(200)
-                        )),
-                        getDocs(query(
-                            collection(db!, "plans"), 
-                            where("userId", "==", uid),
-                            where("plannedDate", ">=", queryStart), 
-                            where("plannedDate", "<=", queryEnd), 
-                            limit(1000)
-                        )),
-                        getDocs(query(collection(db!, "doctors"), where("userId", "==", uid), limit(1500)))
-                    ]);
-
-                    const uEntriesAll = entriesSnap.docs.map(d => d.data() as CoverageEntry);
-                    const uNCDsAll = ncdSnap.docs.map(d => d.data() as NonCallDay);
-                    const uPlansAll = plansSnap.docs.map(d => d.data() as Plan);
-                    const uDoctors = doctorsSnap.docs.map(d => ({ id: d.id, ...d.data() } as Doctor));
+                    const uEntries = batchEntries.filter(e => e.userId === uid && parseAnyDate(e.coverageDate || e.submittedAt)! >= monthStart && parseAnyDate(e.coverageDate || e.submittedAt)! <= monthEnd);
+                    const uNCDs = batchNCDs.filter(n => n.userId === uid && n.status === 'approved' && parseAnyDate(n.date)! >= monthStart && parseAnyDate(n.date)! <= monthEnd);
+                    const uPlans = batchPlans.filter(p => p.userId === uid && parseAnyDate(p.plannedDate)! >= monthStart && parseAnyDate(p.plannedDate)! <= monthEnd);
+                    const uDoctors = batchDoctors.filter(d => d.userId === uid);
 
                     const normalizedMaster = uDoctors.map(d => ({
                         ...d,
@@ -153,21 +143,6 @@ export function CallPerformanceSummary({
                         normalizedSpec: normalizeStr(d.specialty),
                         normalizedClinic: normalizeStr(d.clinic)
                     }));
-
-                    const uEntries = uEntriesAll.filter(e => {
-                        const d = parseAnyDate(e.coverageDate || e.submittedAt);
-                        return d && d >= monthStart && d <= monthEnd;
-                    });
-                    
-                    const uNCDs = uNCDsAll.filter(n => {
-                        const d = parseAnyDate(n.date);
-                        return d && d >= monthStart && d <= monthEnd;
-                    });
-
-                    const uPlans = uPlansAll.filter(p => {
-                        const d = parseAnyDate(p.plannedDate);
-                        return d && d >= monthStart && d <= monthEnd;
-                    });
 
                     const planLookup = new Map<string, string>();
                     uPlans.forEach(p => {
@@ -182,17 +157,14 @@ export function CallPerformanceSummary({
 
                     const uNcdMap = new Map<string, string>();
                     uNCDs.forEach(n => {
-                        if (n.status === 'approved' && n.date) {
-                            const d = parseAnyDate(n.date);
-                            if (d && isValid(d)) uNcdMap.set(format(d, 'yyyy-MM-dd'), n.dayType);
-                        }
+                        const d = parseAnyDate(n.date);
+                        if (d && isValid(d)) uNcdMap.set(format(d, 'yyyy-MM-dd'), n.dayType);
                     });
 
                     const daysWithCalls = new Set<string>();
                     let plannedCalls = 0;
                     let unplannedCalls = 0;
                     const specialtyCountMap: Record<string, number> = {};
-
                     const visitTrackingMap = new Map<string, number>(); 
                     normalizedMaster.forEach(d => visitTrackingMap.set(d.id, 0));
 
@@ -234,9 +206,6 @@ export function CallPerformanceSummary({
                         else activeDaysCount += 1.0;
                     });
 
-                    const highFreqAchievedCount = Array.from(visitTrackingMap.values()).filter(count => count >= 4).length;
-                    const uniqueDoctorsVisited = Array.from(visitTrackingMap.values()).filter(count => count > 0).length;
-
                     performanceRows.push({
                         "District Manager": pmrManagerName,
                         "Employee Code": pmrCode,
@@ -244,39 +213,34 @@ export function CallPerformanceSummary({
                         "Planned Calls": plannedCalls,
                         "Unplanned Calls": unplannedCalls,
                         "Total Call Rate": uEntries.length,
-                        "Call Concentration (4X)": highFreqAchievedCount,
-                        "Call Reach": uniqueDoctorsVisited,
+                        "Call Concentration (4X)": Array.from(visitTrackingMap.values()).filter(count => count >= 4).length,
+                        "Call Reach": Array.from(visitTrackingMap.values()).filter(count => count > 0).length,
                         "Active days": activeDaysCount
                     });
 
                     Object.entries(specialtyCountMap).forEach(([spec, count]) => {
                         specialtyRows.push({
                             "District Manager": pmrManagerName,
-                            "Employee Code": pmrCode,
                             "Representative": pmrName,
                             "Medical Specialty": spec,
                             "Total Visits": count,
                             "Period": format(refDate, 'MMMM yyyy')
                         });
                     });
-                }));
+                });
 
-                setProgress(Math.round((Math.min(i + CHUNK_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
+                setProgress(Math.round((Math.min(i + BATCH_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
             }
 
             const wb = XLSX.utils.book_new();
-            
             const wsPerf = XLSX.utils.json_to_sheet(performanceRows.sort((a,b) => a.Representative.localeCompare(b.Representative)));
             XLSX.utils.book_append_sheet(wb, wsPerf, "Performance Audit");
-
             const wsSpec = XLSX.utils.json_to_sheet(specialtyRows.sort((a,b) => a.Representative.localeCompare(b.Representative) || b["Total Visits"] - a["Total Visits"]));
             XLSX.utils.book_append_sheet(wb, wsSpec, "Visits per Specialty");
             
             const territoryName = selectedManagerId === "all" ? "Global" : (managers.find(m => m.uid === selectedManagerId)?.name || "Territory");
-            const fileName = `Audit_Insights_${territoryName.replace(/\s+/g, '_')}_${selectedMonth}.xlsx`;
-            XLSX.writeFile(wb, fileName);
-
-            toast({ title: "Audit Exported", description: `Compiled insights for ${performanceRows.length} representatives.` });
+            XLSX.writeFile(wb, `Performance_Audit_${territoryName.replace(/\s+/g, '_')}_${selectedMonth}.xlsx`);
+            toast({ title: "Audit Exported" });
 
         } catch (error: any) {
             console.error("Audit Engine Error:", error);
@@ -364,31 +328,6 @@ export function CallPerformanceSummary({
                     </div>
                 </CardContent>
             </Card>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-2xl w-full">
-                <Card className="border-2 shadow-sm bg-muted/20">
-                    <CardContent className="p-4 flex items-start gap-3">
-                        <Info className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                        <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Batch Optimization</p>
-                            <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                The engine processes 12 representatives simultaneously. High-speed concurrency ensures faster audits for large territories.
-                            </p>
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card className="border-2 shadow-sm bg-muted/20">
-                    <CardContent className="p-4 flex items-start gap-3">
-                        <Activity className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                        <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Data Accuracy</p>
-                            <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                Audits include point-in-time KPI benchmarks and detailed medical specialty distribution sheets for the selected month.
-                            </p>
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
         </div>
     );
 }

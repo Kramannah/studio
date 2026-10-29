@@ -125,16 +125,13 @@ export function RawCoverageAudit({
             }
 
             const excelRows: any[] = [];
-            // HIGH SPEED OPTIMIZATION: Process in batches of 30 users using Firestore 'in' operator
-            // This reduces network round-trips by ~90% compared to one-by-one fetching.
+            // HIGH SPEED BATCHING: 30 users per request (Firestore maximum for 'in' operator)
             const BATCH_SIZE = 30; 
             
             for (let i = 0; i < targetUserIds.length; i += BATCH_SIZE) {
                 const batch = targetUserIds.slice(i, i + BATCH_SIZE);
                 
-                let snapDocs: any[] = [];
                 try {
-                    // Attempt high-speed batch query
                     const q = query(
                         collection(db!, "coverageEntries"),
                         where("userId", "in", batch),
@@ -142,11 +139,54 @@ export function RawCoverageAudit({
                         where("coverageDate", "<=", rangeEnd),
                         limit(15000)
                     );
+                    
                     const batchSnap = await getDocs(q);
-                    snapDocs = Array.from(batchSnap.docs);
+                    
+                    batchSnap.docs.forEach(doc => {
+                        const data = doc.data() as CoverageEntry;
+                        const uid = data.userId;
+                        const profile = userProfiles[uid];
+                        const meta = USER_DATA_MAP[uid];
+                        
+                        const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
+                        const pmrCode = profile?.code || meta?.code || "PMR";
+
+                        let pmrManagerName = "Unassigned";
+                        const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
+                        const hManager = managers.find(m => m.uid === mId);
+                        pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
+
+                        const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
+                        if (!cDate || !isValid(cDate)) return;
+
+                        excelRows.push({
+                            "District Manager": pmrManagerName,
+                            "PMR Code": pmrCode,
+                            "Representative": pmrName,
+                            "Doctor Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
+                            "Specialty": data.specialty || "N/A",
+                            "Clinic/Hospital": data.clinic || "N/A",
+                            "Coverage Date": format(cDate, "yyyy-MM-dd"),
+                            "Time Captured": format(cDate, "HH:mm:ss"),
+                            "Coverage Type": (data.coverageType || "inbase").toUpperCase(),
+                            "Call Type": (data.callType || "unplanned").toUpperCase(),
+                            "Call Objective": data.callObjective || "",
+                            "Primary Product": data.primaryProduct || "",
+                            "Primary Qty": data.primaryProductQty || 0,
+                            "Primary Sample": data.primarySampleName || "",
+                            "Secondary Product": data.secondaryProduct || "",
+                            "Secondary Qty": data.secondaryProductQty || 0,
+                            "Secondary Sample": data.secondarySampleName || "",
+                            "Topics Discussed": data.topicsDiscussed || "",
+                            "Doctor's Issue": data.doctorsIssue || "",
+                            "Plan of Action": data.planOfAction || "",
+                            "What Went Well": data.whatWentWell || "",
+                            "Areas for Improvement": data.areasForImprovement || ""
+                        });
+                    });
                 } catch (e: any) {
-                    // Failover: If index is missing for multi-user in-query, use concurrent single queries
-                    console.warn("High-speed batch query failed (missing index?), using concurrent fallback:", e.message);
+                    console.error("Batch query error, attempting precision fallback:", e.message);
+                    // Fallback to individual concurrent queries if 'in' operator fails (unlikely)
                     await Promise.all(batch.map(async (uid) => {
                         const s = await getDocs(query(
                             collection(db!, "coverageEntries"), 
@@ -155,52 +195,48 @@ export function RawCoverageAudit({
                             where("coverageDate", "<=", rangeEnd), 
                             limit(2000)
                         ));
-                        snapDocs.push(...s.docs);
+                        s.docs.forEach(doc => {
+                            const data = doc.data() as CoverageEntry;
+                            const profile = userProfiles[uid];
+                            const meta = USER_DATA_MAP[uid];
+                            const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
+                            const pmrCode = profile?.code || meta?.code || "PMR";
+
+                            let pmrManagerName = "Unassigned";
+                            const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
+                            const hManager = managers.find(m => m.uid === mId);
+                            pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
+
+                            const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
+                            if (!cDate || !isValid(cDate)) return;
+
+                            excelRows.push({
+                                "District Manager": pmrManagerName,
+                                "PMR Code": pmrCode,
+                                "Representative": pmrName,
+                                "Doctor Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
+                                "Specialty": data.specialty || "N/A",
+                                "Clinic/Hospital": data.clinic || "N/A",
+                                "Coverage Date": format(cDate, "yyyy-MM-dd"),
+                                "Time Captured": format(cDate, "HH:mm:ss"),
+                                "Coverage Type": (data.coverageType || "inbase").toUpperCase(),
+                                "Call Type": (data.callType || "unplanned").toUpperCase(),
+                                "Call Objective": data.callObjective || "",
+                                "Primary Product": data.primaryProduct || "",
+                                "Primary Qty": data.primaryProductQty || 0,
+                                "Primary Sample": data.primarySampleName || "",
+                                "Secondary Product": data.secondaryProduct || "",
+                                "Secondary Qty": data.secondaryProductQty || 0,
+                                "Secondary Sample": data.secondarySampleName || "",
+                                "Topics Discussed": data.topicsDiscussed || "",
+                                "Doctor's Issue": data.doctorsIssue || "",
+                                "Plan of Action": data.planOfAction || "",
+                                "What Went Well": data.whatWentWell || "",
+                                "Areas for Improvement": data.areasForImprovement || ""
+                            });
+                        });
                     }));
                 }
-
-                snapDocs.forEach(doc => {
-                    const data = doc.data() as CoverageEntry;
-                    const uid = data.userId;
-                    const profile = userProfiles[uid];
-                    const meta = USER_DATA_MAP[uid];
-                    
-                    const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
-                    const pmrCode = profile?.code || meta?.code || "PMR";
-
-                    let pmrManagerName = "Unassigned";
-                    const mId = profile?.managerId || Object.keys(MANAGER_TEAMS).find(m => (MANAGER_TEAMS[m] || []).includes(uid));
-                    const hManager = managers.find(m => m.uid === mId);
-                    pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
-
-                    const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
-                    if (!cDate || !isValid(cDate)) return;
-
-                    excelRows.push({
-                        "District Manager": pmrManagerName,
-                        "PMR Code": pmrCode,
-                        "Representative": pmrName,
-                        "Doctor Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
-                        "Specialty": data.specialty || "N/A",
-                        "Clinic/Hospital": data.clinic || "N/A",
-                        "Coverage Date": format(cDate, "yyyy-MM-dd"),
-                        "Time Captured": format(cDate, "HH:mm:ss"),
-                        "Coverage Type": (data.coverageType || "inbase").toUpperCase(),
-                        "Call Type": (data.callType || "unplanned").toUpperCase(),
-                        "Call Objective": data.callObjective || "",
-                        "Primary Product": data.primaryProduct || "",
-                        "Primary Qty": data.primaryProductQty || 0,
-                        "Primary Sample": data.primarySampleName || "",
-                        "Secondary Product": data.secondaryProduct || "",
-                        "Secondary Qty": data.secondaryProductQty || 0,
-                        "Secondary Sample": data.secondarySampleName || "",
-                        "Topics Discussed": data.topicsDiscussed || "",
-                        "Doctor's Issue": data.doctorsIssue || "",
-                        "Plan of Action": data.planOfAction || "",
-                        "What Went Well": data.whatWentWell || "",
-                        "Areas for Improvement": data.areasForImprovement || ""
-                    });
-                });
 
                 setProgress(Math.round((Math.min(i + BATCH_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
             }
@@ -211,7 +247,7 @@ export function RawCoverageAudit({
                 return;
             }
 
-            // Sort chronologically in memory before build to ensure logical order despite batching
+            // Sort chronologically in memory before export
             excelRows.sort((a, b) => b["Coverage Date"].localeCompare(a["Coverage Date"]) || b["Time Captured"].localeCompare(a["Time Captured"]));
 
             const ws = XLSX.utils.json_to_sheet(excelRows);

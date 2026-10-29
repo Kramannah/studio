@@ -10,17 +10,14 @@ import {
     isAfter,
     isValid,
     eachMonthOfInterval,
-    isSameMonth,
-    isBefore
+    isSameMonth
 } from "date-fns";
 import { 
     Loader2, 
     FileSpreadsheet,
     Pill,
     Users,
-    ArrowRight,
-    Info,
-    CheckCircle2
+    ArrowRight
 } from "lucide-react";
 import { collection, getDocs, query, where, limit } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -123,19 +120,22 @@ export function SampleInventoryAudit({
             });
 
             const excelRows: any[] = [];
-            const CHUNK_SIZE = 5;
+            // BATCH PROCESSING: 30 users at once for ultra-fast aggregation
+            const BATCH_SIZE = 30;
             
-            for (let i = 0; i < targetUserIds.length; i += CHUNK_SIZE) {
-                const chunk = targetUserIds.slice(i, i + CHUNK_SIZE);
+            for (let i = 0; i < targetUserIds.length; i += BATCH_SIZE) {
+                const batch = targetUserIds.slice(i, i + BATCH_SIZE);
                 
-                await Promise.all(chunk.map(async (uid) => {
-                    const entriesSnap = await getDocs(query(
-                        collection(db!, "coverageEntries"), 
-                        where("userId", "==", uid), 
-                        where("coverageDate", ">=", yearStartStr),
-                        limit(5000)
-                    ));
+                const entriesSnap = await getDocs(query(
+                    collection(db!, "coverageEntries"), 
+                    where("userId", "in", batch), 
+                    where("coverageDate", ">=", yearStartStr),
+                    limit(15000)
+                ));
 
+                const batchEntries = entriesSnap.docs.map(d => d.data() as CoverageEntry);
+
+                batch.forEach(uid => {
                     const profile = userProfiles[uid];
                     const meta = USER_DATA_MAP[uid];
                     const pmrName = profile ? `${profile.lastName}, ${profile.firstName}` : meta ? `${meta.lastName}, ${meta.firstName}` : "Unknown User";
@@ -146,17 +146,16 @@ export function SampleInventoryAudit({
                     const hManager = managers.find(m => m.uid === mId);
                     pmrManagerName = hManager ? hManager.name : (mId || "DSM Assigned");
 
-                    const entries = entriesSnap.docs.map(d => d.data() as CoverageEntry);
+                    const uEntries = batchEntries.filter(e => e.userId === uid);
 
                     for (const currentMonthDate of monthsInRange) {
-                        const monthStart = startOfMonth(currentMonthDate);
                         const monthEnd = endOfMonth(currentMonthDate);
                         const monthLabel = format(currentMonthDate, 'MMMM yyyy');
 
                         const userMonthlyUsage: Record<string, number> = {};
                         const userCumulativeUsage: Record<string, number> = {};
 
-                        entries.forEach(data => {
+                        uEntries.forEach(data => {
                             const cDate = parseAnyDate(data.coverageDate || data.submittedAt);
                             if (!cDate || !isAfter(cDate, yearStartDate)) return;
 
@@ -168,12 +167,8 @@ export function SampleInventoryAudit({
                                 if (!key) return;
                                 const qVal = Math.round(Number(qty || 0));
                                 if (!isNaN(qVal) && qVal !== 0) {
-                                    if (isCumulative) {
-                                        userCumulativeUsage[key] = (userCumulativeUsage[key] || 0) + qVal;
-                                    }
-                                    if (isThisMonth) {
-                                        userMonthlyUsage[key] = (userMonthlyUsage[key] || 0) + qVal;
-                                    }
+                                    if (isCumulative) userCumulativeUsage[key] = (userCumulativeUsage[key] || 0) + qVal;
+                                    if (isThisMonth) userMonthlyUsage[key] = (userMonthlyUsage[key] || 0) + qVal;
                                 }
                             };
 
@@ -204,15 +199,9 @@ export function SampleInventoryAudit({
                             }
                         });
                     }
-                }));
+                });
 
-                setProgress(Math.round((Math.min(i + CHUNK_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
-            }
-
-            if (excelRows.length === 0) {
-                toast({ variant: "destructive", title: "No Data Found", description: "No sample usage recorded for the selected range." });
-                setLoading(false);
-                return;
+                setProgress(Math.round((Math.min(i + BATCH_SIZE, targetUserIds.length) / targetUserIds.length) * 100));
             }
 
             const ws = XLSX.utils.json_to_sheet(excelRows);
@@ -220,11 +209,8 @@ export function SampleInventoryAudit({
             XLSX.utils.book_append_sheet(wb, ws, "Inventory Audit");
             
             const territoryName = selectedManagerId === "all" ? "Global" : (managers.find(m => m.uid === selectedManagerId)?.name || "Territory");
-            const rangeLabel = startMonth === endMonth ? startMonth : `${startMonth}_to_${endMonth}`;
-            const fileName = `Samples_Audit_${territoryName.replace(/\s+/g, '_')}_${rangeLabel}.xlsx`;
-            XLSX.writeFile(wb, fileName);
-
-            toast({ title: "Audit Exported", description: `Compiled usage records for ${targetUserIds.length} representatives.` });
+            XLSX.writeFile(wb, `Samples_Audit_${territoryName.replace(/\s+/g, '_')}_${format(new Date(), 'yyyyMMdd')}.xlsx`);
+            toast({ title: "Audit Exported" });
 
         } catch (error: any) {
             console.error("Inventory Audit Engine Error:", error);
@@ -313,7 +299,7 @@ export function SampleInventoryAudit({
                             className="w-full h-20 text-xl font-black font-headline rounded-2xl shadow-xl transition-all active:scale-95 group"
                         >
                             {loading ? (
-                                <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Compiling Inventory Range...</>
+                                <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Batch Processing...</>
                             ) : (
                                 <><FileSpreadsheet className="mr-3 h-6 w-6 group-hover:scale-110 transition-transform" /> Generate Range Report (.xlsx)</>
                             )}
@@ -331,31 +317,6 @@ export function SampleInventoryAudit({
                     </div>
                 </CardContent>
             </Card>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl w-full">
-                <Card className="border-2 shadow-sm bg-muted/20">
-                    <CardContent className="p-4 flex items-start gap-3">
-                        <Info className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                        <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Range Auditing</p>
-                            <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                Selecting a range will generate a line item for every representative, every month, and every sample in the range.
-                            </p>
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card className="border-2 shadow-sm bg-muted/20">
-                    <CardContent className="p-4 flex items-start gap-3">
-                        <CheckCircle2 className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                        <div className="space-y-1">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Accurate Snapshots</p>
-                            <p className="text-[11px] text-muted-foreground leading-relaxed">
-                                The "Remaining Balance" column reflects the stock available at the conclusion of that specific audit month.
-                            </p>
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
         </div>
     );
 }
