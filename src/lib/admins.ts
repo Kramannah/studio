@@ -20,13 +20,11 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "mdLCjhNVnYas96aW4IkrPWip7RS2", // NL-02 Pangan, Khristopher George
         "ePVOaPvZYTa9CGj0MpReVnmKhD62", // NL-03 Catama, Cheysa
         "Tajceo3bwwcH9ac9Mw4tEtj2Z952", // CL-01 Ramos, Pauline Jean
-        "xNTJrZ5xXwRIiGvpCVXaxDwDpI32", // CL-04 Bongala, Arnel Jr
         "YyE1Lhy4iYdHuAnLfCBhi2O5NQ63", // CL-03
         "rfaJypMKBKRD6u0J4tI6ReNoeR12", // NL-06
     ],
     "OU7hbPEFg7gaYfg1qHFOjNpBJLe2": [
         "CUEmweKbvSeQkbG07NvULh4ZBEd2", // MQ-04 Ariscon, Roland
-        "fwBf7XGUb6MSJygdL5NitBcbHRA3", // MQ-06 De Castro, Isabel Joy
         "NOYZ3h8yIaNINBVBgFYJzhKdisY2", // MQ-01 Rivera, Luzviminda
         "XSQqh3BUr7Nex40R9PgjLjWfVVF2", // MIN-04 Calzada, Cyril
         "nZZHI6JVZzZCVBlDcwiAv0RDmGv2", // CL-05 Dimaala, Carmina
