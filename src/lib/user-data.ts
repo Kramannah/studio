@@ -286,5 +286,17 @@ export const USER_DATA_MAP: Record<string, { code: string; firstName: string; la
         firstName: "Sarah Mae",
         lastName: "Casuncad",
         email: "gmas02@hovidinc.com"
+    },
+    "YyE1Lhy4iYdHuAnLfCBhi2O5NQ63": {
+        code: "CL-03",
+        firstName: "New User",
+        lastName: "(CL-03)",
+        email: ""
+    },
+    "rfaJypMKBKRD6u0J4tI6ReNoeR12": {
+        code: "NL-06",
+        firstName: "New User",
+        lastName: "(NL-06)",
+        email: ""
     }
 };

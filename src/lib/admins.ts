@@ -21,6 +21,8 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "ePVOaPvZYTa9CGj0MpReVnmKhD62", // NL-03 Catama, Cheysa
         "Tajceo3bwwcH9ac9Mw4tEtj2Z952", // CL-01 Ramos, Pauline Jean
         "xNTJrZ5xXwRIiGvpCVXaxDwDpI32", // CL-04 Bongala, Arnel Jr
+        "YyE1Lhy4iYdHuAnLfCBhi2O5NQ63", // CL-03
+        "rfaJypMKBKRD6u0J4tI6ReNoeR12", // NL-06
     ],
     "OU7hbPEFg7gaYfg1qHFOjNpBJLe2": [
         "CUEmweKbvSeQkbG07NvULh4ZBEd2", // MQ-04 Ariscon, Roland
