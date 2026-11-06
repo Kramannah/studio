@@ -20,7 +20,6 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "mdLCjhNVnYas96aW4IkrPWip7RS2", // NL-02 Pangan, Khristopher George
         "ePVOaPvZYTa9CGj0MpReVnmKhD62", // NL-03 Catama, Cheysa
         "Tajceo3bwwcH9ac9Mw4tEtj2Z952", // CL-01 Ramos, Pauline Jean
-        "HmxNU3owvAPLnprYQHfjTHF0zUA3", // CL-03 Canlas, Kristel
         "xNTJrZ5xXwRIiGvpCVXaxDwDpI32", // CL-04 Bongala, Arnel Jr
         "nZZHI6JVZzZCVBlDcwiAv0RDmGv2", // CL-05 Dimaala, Carmina
         "qsFiDEpOgOcTFSbiX2RJMrCKBHG3", // MQ-03 Capilos, Mark Anthony (Marco)

@@ -77,12 +77,6 @@ export const USER_DATA_MAP: Record<string, { code: string; firstName: string; la
         lastName: "Langit",
         email: "elangit@hovidinc.com"
     },
-    "1qQzrIyR2POzuITWF4p8MIfwmfk1": {
-        code: "DSM",
-        firstName: "Marisol",
-        lastName: "Nonato",
-        email: "mnonato@hovidinc.com"
-    },
     "XNfz4EiMrIRQ4NwLlkdUXUvBzSH2": {
         code: "NL-01",
         firstName: "John Patrick",

@@ -25,8 +25,7 @@ service cloud.firestore {
           "OU7hbPEFg7gaYfg1qHFOjNpBJLe2", // DSM
           "qQULNmXLYSfC8x3G6UuGKjZrimh2", // DSM
           "Z21R5NunJ2aD6wEKNOMPCzWWmzA2", // DSM
-          "mXMrQ6B740TNeC5a1LBDosCa14J2", // DSM
-          "1qQzrIyR2POzuITWF4p8MIfwmfk1"  // DSM
+          "mXMrQ6B740TNeC5a1LBDosCa14J2"  // DSM
         ]) ||
         (request.auth.token.email != null && request.auth.token.email.toLower() in [
           "mbustamante@hovidinc.com", 
