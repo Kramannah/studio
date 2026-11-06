@@ -43,6 +43,7 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "xOQdg23cnOgLQD5IonJtFgAELa13", // LSL-03 Baldoz, Marylyn
         "h2q00DOa3EM870V5RDu2NABcb213", // LSL-05 Tojon, Carmel
         "BjsmUvmlFdUMDKg123iibi5AxZA2", // LSL-06 Astor, Richelle
+        "XMU7qX51DNXfU9MsZfenBAc3uCh1", // LSL-02
     ],
     "qQULNmXLYSfC8x3G6UuGKjZrimh2": [
         "hM21Pxjwfma3m75pefiM7j23F4f1", // VIS-01 Pagobo, Eliazar Jr.
