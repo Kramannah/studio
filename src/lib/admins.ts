@@ -15,13 +15,11 @@ export const HELPDESK_EMAIL = "mbustamante@hovidinc.com";
 // Defines which users a manager can see in their admin dashboard.
 // These UIDs represent the District Sales Managers (DSMs).
 export const MANAGER_TEAMS: Record<string, string[]> = {
-    "1qQzrIyR2POzuITWF4p8MIfwmfk1": [
+    "Z21R5NunJ2aD6wEKNOMPCzWWmzA2": [
         "XNfz4EiMrIRQ4NwLlkdUXUvBzSH2", // NL-01 Padilla, John Patrick
         "mdLCjhNVnYas96aW4IkrPWip7RS2", // NL-02 Pangan, Khristopher George
         "ePVOaPvZYTa9CGj0MpReVnmKhD62", // NL-03 Catama, Cheysa
         "Tajceo3bwwcH9ac9Mw4tEtj2Z952", // CL-01 Ramos, Pauline Jean
-    ],
-    "Z21R5NunJ2aD6wEKNOMPCzWWmzA2": [
         "HmxNU3owvAPLnprYQHfjTHF0zUA3", // CL-03 Canlas, Kristel
         "xNTJrZ5xXwRIiGvpCVXaxDwDpI32", // CL-04 Bongala, Arnel Jr
         "nZZHI6JVZzZCVBlDcwiAv0RDmGv2", // CL-05 Dimaala, Carmina
