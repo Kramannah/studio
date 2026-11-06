@@ -298,5 +298,11 @@ export const USER_DATA_MAP: Record<string, { code: string; firstName: string; la
         firstName: "New User",
         lastName: "(NL-06)",
         email: ""
+    },
+    "AEMKtjJoNWQvuYKE2OjlA8oPUum2": {
+        code: "GMAS-06",
+        firstName: "New User",
+        lastName: "(GMAS-06)",
+        email: ""
     }
 };

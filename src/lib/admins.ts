@@ -37,6 +37,7 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "IedPtMmuniSwpkYZ5YAXOSREoxl2", // GMAS-05 Baluyot, Ellen
         "JvBQZydSDxNkZRP2vNofGXMGbGk1", // NL-04 Aguinaldo, Maribel
         "JvY6C2uEdPeEqoWLuqB4eYfbZqj2", // NL-05 Tagao, Janet
+        "AEMKtjJoNWQvuYKE2OjlA8oPUum2", // GMAS-06
     ],
     "SO4jVY3fTwgHAkF0Ysi57phPCyn1": [
         "xOQdg23cnOgLQD5IonJtFgAELa13", // LSL-03 Baldoz, Marylyn
