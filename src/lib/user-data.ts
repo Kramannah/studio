@@ -289,8 +289,8 @@ export const USER_DATA_MAP: Record<string, { code: string; firstName: string; la
     },
     "YyE1Lhy4iYdHuAnLfCBhi2O5NQ63": {
         code: "CL-03",
-        firstName: "New User",
-        lastName: "(CL-03)",
+        firstName: "Kristel",
+        lastName: "Canlas",
         email: ""
     },
     "rfaJypMKBKRD6u0J4tI6ReNoeR12": {

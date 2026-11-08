@@ -108,7 +108,6 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
 
     setLoadingIndividual(true);
     const refDate = parseISO(selectedMonth + "-01");
-    // COST OPTIMIZATION: Use strictly selected month unless LoadTrend is explicitly true
     const start = (loadTrend ? startOfMonth(subMonths(refDate, 3)) : startOfMonth(refDate)).toISOString();
     const end = endOfMonth(refDate).toISOString();
 
@@ -205,9 +204,11 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
     const docRef = firestoreDoc(db!, 'nonCallDays', id);
     const updateData = { status };
     
+    // OPTIMISTIC UPDATE
+    setAllNonCallDays(prev => prev.map(d => d.id === id ? {...d, status} : d));
+
     updateDoc(docRef, updateData)
       .then(() => {
-        setAllNonCallDays(prev => prev.map(d => d.id === id ? {...d, status} : d));
         toast({ title: `Request ${status}` });
       })
       .catch(async (error) => {
@@ -225,9 +226,11 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
     const docRef = firestoreDoc(db!, 'planningRequests', id);
     const updateData = { status };
     
+    // OPTIMISTIC UPDATE
+    setAllPlanningRequests(prev => prev.map(r => r.id === id ? {...r, status} : r));
+
     updateDoc(docRef, updateData)
       .then(() => {
-        setAllPlanningRequests(prev => prev.map(r => r.id === id ? {...r, status} : r));
         toast({ title: `Request ${status}` });
       })
       .catch(async (error) => {

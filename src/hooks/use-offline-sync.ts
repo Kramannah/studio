@@ -297,6 +297,7 @@ export const useOfflineSync = (
     };
 
     const entryId = getDeterministicEntryId(userId, entry.firstName || "", entry.lastName || "", entry.coverageDate || basePayload.submittedAt);
+    const optimisticEntry = { ...basePayload, id: entryId };
 
     if (isOnline) {
         try {
@@ -315,27 +316,35 @@ export const useOfflineSync = (
             const proofDocRef = doc(db!, "coverageEntries", entryId, "proofs", "data");
             batch.set(proofDocRef, sanitizePayload(proofData), { merge: true });
             
-            await batch.commit();
+            // LOCAL-FIRST OPTIMISTIC UPDATE: Update UI state immediately before committing
+            setMasterEntries(prev => [optimisticEntry, ...prev.filter(e => e.id !== entryId)]);
+            setSummaryEntries(prev => [optimisticEntry, ...prev.filter(e => e.id !== entryId)]);
             
-            await refreshAllData();
-            toast({ title: "Report Saved Successfully" });
-            if (onSyncSuccess) onSyncSuccess();
-            return true;
+            // Initiate background commit
+            batch.commit()
+              .then(() => {
+                // Background refresh without awaiting to eliminate Finalizing lag
+                refreshAllData().catch(() => {});
+                if (onSyncSuccess) onSyncSuccess();
+              })
+              .catch(async (error) => {
+                errorEmitter.emit('permission-error', new FirestorePermissionError({
+                    path: 'coverageEntries',
+                    operation: 'create',
+                    requestResourceData: basePayload,
+                }));
+              });
+            
+            toast({ title: "Report Saved" });
+            return true; // Return immediately to unlock UI
         } catch (error: any) {
             console.error("Cloud Save Failed, falling back to local storage:", error);
-            
-            errorEmitter.emit('permission-error', new FirestorePermissionError({
-                path: 'coverageEntries',
-                operation: 'create',
-                requestResourceData: basePayload,
-            }));
-
-            saveEntryOffline({ ...basePayload, id: entryId });
+            saveEntryOffline(optimisticEntry);
             toast({ title: "Working Offline", description: "Report saved to phone. It will sync automatically." });
             return false;
         }
     } else {
-        saveEntryOffline({ ...basePayload, id: entryId });
+        saveEntryOffline(optimisticEntry);
         toast({ title: "Offline Save", description: "Report saved locally. No signal detected." });
         return false;
     }
@@ -343,7 +352,6 @@ export const useOfflineSync = (
 
   const saveEntryOffline = (entry: CoverageEntry) => {
     setOfflineEntries(prev => {
-        // Prevent local duplication by deterministic ID
         const filtered = prev.filter(e => e.id !== entry.id);
         const next = [entry, ...filtered];
         safeStorageSet(`${OFFLINE_ENTRIES_KEY}_${userId}`, JSON.stringify(next));
@@ -393,7 +401,6 @@ export const useOfflineSync = (
             }
             sanitizedText.submittedAt = finalSubmittedAt;
 
-            // Use Deterministic ID to prevent duplication even if cloud response was lost previously
             const entryId = id || getDeterministicEntryId(userId, entry.firstName || "", entry.lastName || "", entry.coverageDate || finalSubmittedAt);
             const mainDocRef = doc(db!, "coverageEntries", entryId);
             const batch = writeBatch(db!);
@@ -423,16 +430,6 @@ export const useOfflineSync = (
     if (successCount > 0 || expiredCount > 0) {
         await refreshAllData();
         if (onSyncSuccess) onSyncSuccess();
-        
-        if (expiredCount > 0) {
-            toast({ 
-                variant: "destructive",
-                title: "Sync Partial", 
-                description: `${successCount} synced. ${expiredCount} reports removed (Deadline passed).` 
-            });
-        } else {
-            toast({ title: successCount === currentOfflineQueue.length ? "Sync Complete" : `Synced ${successCount} reports.` });
-        }
     }
 
     setIsSyncing(false);
@@ -454,13 +451,19 @@ export const useOfflineSync = (
     const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
     
     try {
+        // Optimistic UI Removal
+        setMasterEntries(prev => prev.filter(e => e.id !== id));
+        setSummaryEntries(prev => prev.filter(e => e.id !== id));
+
         const batch = writeBatch(db!);
         batch.delete(docRef);
         batch.delete(proofDocRef);
-        await batch.commit();
-        await refreshAllData();
-        toast({ title: "Report Deleted" });
-        if (onSyncSuccess) onSyncSuccess();
+        batch.commit().then(() => {
+            refreshAllData().catch(() => {});
+            if (onSyncSuccess) onSyncSuccess();
+        });
+        
+        toast({ title: "Report Removed" });
     } catch (e: any) {
         errorEmitter.emit('permission-error', new FirestorePermissionError({
             path: docRef.path,
@@ -488,17 +491,23 @@ export const useOfflineSync = (
     }
     
     try {
+        // Optimistic UI Update
+        const updatedEntry = { ...e, id };
+        setMasterEntries(prev => prev.map(item => item.id === id ? updatedEntry : item));
+        setSummaryEntries(prev => prev.map(item => item.id === id ? updatedEntry : item));
+
         const batch = writeBatch(db!);
         batch.update(docRef, { ...data, migrationStatus: 'optimized' });
         
         const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
         batch.set(proofDocRef, { photos, signature, jointCallSignature, userId: userId }, { merge: true });
         
-        await batch.commit();
-        
-        await refreshAllData();
-        toast({ title: "Report Updated" });
-        if (onSyncSuccess) onSyncSuccess();
+        batch.commit().then(() => {
+            refreshAllData().catch(() => {});
+            if (onSyncSuccess) onSyncSuccess();
+        });
+
+        toast({ title: "Changes Saved" });
     } catch (err: any) {
         errorEmitter.emit('permission-error', new FirestorePermissionError({
             path: docRef.path,

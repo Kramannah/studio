@@ -20,14 +20,16 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "mdLCjhNVnYas96aW4IkrPWip7RS2", // NL-02 Pangan, Khristopher George
         "ePVOaPvZYTa9CGj0MpReVnmKhD62", // NL-03 Catama, Cheysa
         "Tajceo3bwwcH9ac9Mw4tEtj2Z952", // CL-01 Ramos, Pauline Jean
-        "YyE1Lhy4iYdHuAnLfCBhi2O5NQ63", // CL-03
-        "rfaJypMKBKRD6u0J4tI6ReNoeR12", // NL-06
+        "YyE1Lhy4iYdHuAnLfCBhi2O5NQ63", // CL-03 Canlas, Kristel
+        "rfaJypMKBKRD6u0J4tI6ReNoeR12", // NL-06 New User
         "xNTJrZ5xXwRIiGvpCVXaxDwDpI32", // CL-04
     ],
     "OU7hbPEFg7gaYfg1qHFOjNpBJLe2": [
         "CUEmweKbvSeQkbG07NvULh4ZBEd2", // MQ-04 Ariscon, Roland
         "NOYZ3h8yIaNINBVBgFYJzhKdisY2", // MQ-01 Rivera, Luzviminda
         "XSQqh3BUr7Nex40R9PgjLjWfVVF2", // MIN-04 Calzada, Cyril
+        "nZZHI6JVZzZCVBlDcwiAv0RDmGv2", // CL-05 Dimaala, Carmina
+        "qsFiDEpOgOcTFSbiX2RJMrCKBHG3", // MQ-03 Capilos, Mark Anthony
     ],
     "v0OiwmjES5ffpntunx4S6x92FC32": [
         "MkQwPWR0wyXrDRzIekEFMzQSu7Y2", // GMAS-01 Lestor, Gwyne Joseph
@@ -36,14 +38,14 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "IedPtMmuniSwpkYZ5YAXOSREoxl2", // GMAS-05 Baluyot, Ellen
         "JvBQZydSDxNkZRP2vNofGXMGbGk1", // NL-04 Aguinaldo, Maribel
         "JvY6C2uEdPeEqoWLuqB4eYfbZqj2", // NL-05 Tagao, Janet
-        "AEMKtjJoNWQvuYKE2OjlA8oPUum2", // GMAS-06
+        "AEMKtjJoNWQvuYKE2OjlA8oPUum2", // GMAS-06 New User
     ],
     "SO4jVY3fTwgHAkF0Ysi57phPCyn1": [
         "xOQdg23cnOgLQD5IonJtFgAELa13", // LSL-03 Baldoz, Marylyn
         "h2q00DOa3EM870V5RDu2NABcb213", // LSL-05 Tojon, Carmel
         "BjsmUvmlFdUMDKg123iibi5AxZA2", // LSL-06 Astor, Richelle
-        "XMU7qX51DNXfU9MsZfenBAc3uCh1", // LSL-02
-        "DoXMLdmtVGhdtXTDW3PnXDt1SRR2", // LSL-07
+        "XMU7qX51DNXfU9MsZfenBAc3uCh1", // LSL-02 New User
+        "DoXMLdmtVGhdtXTDW3PnXDt1SRR2", // LSL-07 New User
     ],
     "qQULNmXLYSfC8x3G6UuGKjZrimh2": [
         "hM21Pxjwfma3m75pefiM7j23F4f1", // VIS-01 Pagobo, Eliazar Jr.
@@ -54,8 +56,6 @@ export const MANAGER_TEAMS: Record<string, string[]> = {
         "H5NGDRDneWdH9ADuZDCFNHIovK83", // VIS-06 Babas, Edcel
         "cOr0MeB0DCXtZZzknf7QunQQFan1", // VIS-07 Dap-og, Marlou
         "mxcI6Z9EjKWYmvNisUCIzSPi4573", // VIS-08 Torpez, Joenilo
-        "nZZHI6JVZzZCVBlDcwiAv0RDmGv2", // CL-05
-        "qsFiDEpOgOcTFSbiX2RJMrCKBHG3", // MQ-03
     ],
     "mXMrQ6B740TNeC5a1LBDosCa14J2": [
         "r33zTad46OdCo5BSDc0nifqMimt2", // MIN-01 Nacaytuna, Rolando Jr
