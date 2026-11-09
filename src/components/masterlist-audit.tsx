@@ -97,6 +97,7 @@ export function MasterlistAudit({
                         "PMR Code": pmrCode,
                         "Representative": pmrName,
                         "Name": `${data.firstName || ""} ${data.lastName || ""}`.trim(),
+                        "Medical Specialty": data.specialty || "—",
                         "Location": location,
                         "Frequency": data.frequency || "—"
                     });
