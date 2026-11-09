@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { 
     Plus, 
-    Calendar, 
+    Calendar as CalendarIcon, 
     Pencil, 
     Trash2, 
     Presentation, 
@@ -131,7 +131,8 @@ interface MarketingEventsViewProps {
 export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmrName, isAdmin = false, managerId }: MarketingEventsViewProps) {
     const { user, profile } = useAuth();
     const { profiles: allProfiles } = useUserProfiles();
-    const { events, loading, addEvent, updateEvent, deleteEvent } = useMarketingEvents(true, undefined, userId, isAdmin);
+    const [selectedMonth, setSelectedMonth] = useState(() => format(new Date(), 'yyyy-MM'));
+    const { events, loading, addEvent, updateEvent, deleteEvent } = useMarketingEvents(true, selectedMonth, userId, isAdmin);
     const { doctors } = useDoctors();
     const { toast } = useToast();
     
@@ -153,6 +154,19 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
     const [previewImage, setPreviewImage] = useState<{ src: string; title: string } | null>(null);
 
     const isGlobalMode = isAdmin && !userId;
+
+    const months = useMemo(() => {
+        const list = [];
+        const currentYear = new Date().getFullYear();
+        for (let i = -12; i <= 6; i++) {
+            const date = new Date(currentYear, new Date().getMonth() + i, 1);
+            list.push({
+                value: format(date, 'yyyy-MM'),
+                label: format(date, 'MMMM yyyy')
+            });
+        }
+        return list;
+    }, []);
 
     const getPmrName = (uid: string) => {
         const p = allProfiles[uid];
@@ -355,7 +369,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                 "Quarter": event.quarter || "N/A",
                 "Marketing Program": event.eventName,
                 "Event Date": dateStr,
-                "Doctor Name": `Dr. ${event.doctorFirstName} ${event.doctorLastName}`,
+                "Doctor Name": `Dr. {event.doctorFirstName} {event.doctorLastName}`,
                 "Enrollment": event.isListed ? "Masterlist" : "Guest",
                 "Attendance": event.attendanceStatus === 'attended' ? 'ATTENDED' : 'NO-SHOW'
             };
@@ -463,6 +477,19 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
+                    {/* MONTH SELECTOR */}
+                    <div className="flex items-center gap-2 bg-muted/50 p-1.5 rounded-xl border-2">
+                        <CalendarIcon className="w-4 h-4 text-primary ml-2" />
+                        <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                            <SelectTrigger className="h-9 w-[180px] bg-transparent border-none shadow-none font-headline focus:ring-0">
+                                <SelectValue placeholder="Select Month" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {months.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}
+                            </SelectContent>
+                        </Select>
+                    </div>
+
                     <div className="flex items-center gap-2 bg-muted/50 p-1.5 rounded-xl border-2">
                         <Filter className="w-4 h-4 text-primary ml-2" />
                         <Select value={selectedQuarter} onValueChange={(v: any) => setSelectedQuarter(v)}>
@@ -545,7 +572,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                             onClick={() => toggleGroup(gid)}
                                                             className="p-0 h-auto hover:bg-transparent text-primary flex items-center gap-2"
                                                         >
-                                                            {isGroup ? `${group.length} Doctors Invited` : `Dr. ${firstEvent.doctorFirstName} ${firstEvent.doctorLastName}`}
+                                                            {isGroup ? `${group.length} Doctors Invited` : `Dr. {firstEvent.doctorFirstName} {firstEvent.doctorLastName}`}
                                                             {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                                         </Button>
                                                     </div>
@@ -566,7 +593,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                             <div className="flex justify-center">
                                                                 <div 
                                                                     className="w-10 h-10 rounded border-2 border-primary/20 overflow-hidden relative group cursor-pointer hover:ring-2 hover:ring-primary transition-all"
-                                                                    onClick={() => setPreviewImage({ src: groupPhoto, title: `Group Proof: ${firstEvent.eventName}` })}
+                                                                    onClick={() => setPreviewImage({ src: groupPhoto, title: `Group Proof: {firstEvent.eventName}` })}
                                                                 >
                                                                     <Image src={groupPhoto} alt="Proof" fill className="object-cover" />
                                                                     <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -634,7 +661,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                         </React.Fragment>
                                     );
                                 }) : (
-                                    <TableRow><TableCell colSpan={isGlobalMode ? 7 : 6} className="h-40 text-center text-muted-foreground italic">No entries found.</TableCell></TableRow>
+                                    <TableRow><TableCell colSpan={isGlobalMode ? 7 : 6} className="h-40 text-center text-muted-foreground italic">No entries found for {format(parseISO(selectedMonth + "-01"), 'MMMM yyyy')}.</TableCell></TableRow>
                                 )}
                             </TableBody>
                         </Table>
@@ -805,7 +832,7 @@ function AttendeeItem({ event, activeTab, onPreview }: { event: MarketingEvent, 
                                 variant="ghost" 
                                 size="sm" 
                                 className="h-6 w-6 p-0 text-primary hover:bg-primary/10"
-                                onClick={() => onPreview({ src: proofUrl, title: `Proof: Dr. ${event.lastName}` })}
+                                onClick={() => onPreview({ src: proofUrl, title: `Proof: Dr. {event.lastName}` })}
                             >
                                 <Camera size={14} />
                             </Button>

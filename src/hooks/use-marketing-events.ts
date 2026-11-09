@@ -34,19 +34,24 @@ export const useMarketingEvents = (active: boolean = true, selectedMonth?: strin
   const [events, setEvents] = useState<MarketingEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const lastFetchRef = useRef<number>(0);
+  const lastQueryKeyRef = useRef<string>("");
 
   const fetchEvents = useCallback(async (force = false) => {
     if (!db || (!active && !force) || !navigator.onLine) return;
     
     if (!isAdmin && !effectiveUserId) return;
 
+    const queryKey = `${effectiveUserId || 'global'}_${selectedMonth || 'default'}_${isAdmin}`;
     const now = Date.now();
-    if (!force && (now - lastFetchRef.current < EVENTS_CACHE_TTL) && events.length > 0) return;
+    
+    if (!force && lastQueryKeyRef.current === queryKey && (now - lastFetchRef.current < EVENTS_CACHE_TTL) && events.length > 0) return;
 
     setLoading(true);
     try {
       const refDate = selectedMonth ? parseISO(selectedMonth + "-01") : new Date();
-      const start = startOfMonth(subMonths(refDate, 1)).toISOString();
+      // If a month is selected, we fetch strictly for that month. 
+      // If not, we fetch current + previous for dashboard context.
+      const start = selectedMonth ? startOfMonth(refDate).toISOString() : startOfMonth(subMonths(refDate, 1)).toISOString();
       const end = endOfMonth(refDate).toISOString();
 
       let q;
@@ -73,6 +78,7 @@ export const useMarketingEvents = (active: boolean = true, selectedMonth?: strin
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() } as MarketingEvent));
       setEvents(data);
       lastFetchRef.current = now;
+      lastQueryKeyRef.current = queryKey;
     } catch (error: any) {
       console.error("Fetch marketing events failed:", error);
     } finally {

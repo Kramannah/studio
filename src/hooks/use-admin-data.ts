@@ -93,6 +93,15 @@ export function useAdminData(managerId?: string, userProfiles: Record<string, Us
     const cacheKey = `user_${uid}_${selectedMonth}_${loadTrend}_${includeSummary}`;
     const cached = ADMIN_SESSION_CACHE[cacheKey];
 
+    // GHOST DATA PREVENTION: Clear states immediately before fetching or checking cache
+    setIndividualEntries([]);
+    setIndividualPlans([]);
+    setIndividualTimeLogs([]);
+    setIndividualNonCallDays([]);
+    setIndividualPlanningRequests([]);
+    setIndividualDoctors([]);
+    setSyncSource(null);
+
     if (!force && cached && (Date.now() - cached.timestamp < CACHE_TTL)) { 
         setIndividualEntries(cached.entries);
         setIndividualPlans(cached.plans);
