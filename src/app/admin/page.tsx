@@ -32,6 +32,7 @@ import { UserDashboard } from '@/components/user-dashboard';
 import { CallPerformanceSummary } from '@/components/call-performance-summary';
 import { RawCoverageAudit } from '@/components/raw-coverage-audit';
 import { SampleInventoryAudit } from '@/components/sample-inventory-audit';
+import { MasterlistAudit } from '@/components/masterlist-audit';
 import { useDoctors } from '@/hooks/use-doctors';
 import { Q4AllocationView } from '@/components/q4-allocation-view';
 import { MarketingEventsView } from '@/components/marketing-events-view';
@@ -449,6 +450,9 @@ export default function AdminPage() {
                                 isSuperAdmin={true}
                             />
                             <RawCoverageAudit 
+                                userProfiles={profiles}
+                            />
+                            <MasterlistAudit 
                                 userProfiles={profiles}
                             />
                         </TabsContent>
