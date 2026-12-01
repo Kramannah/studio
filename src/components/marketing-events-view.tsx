@@ -37,7 +37,7 @@ import {
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import type { MarketingEvent } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, compressImage } from "@/lib/utils";
 import { USER_DATA_MAP } from "@/lib/user-data";
 import { MANAGER_TEAMS, ADMIN_UIDS, ADMIN_EMAILS } from "@/lib/admins";
 import {
@@ -304,9 +304,11 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
         const file = e.target.files?.[0];
         if (file) {
             const reader = new FileReader();
-            reader.onload = (event) => {
+            reader.onload = async (event) => {
                 const base64 = event.target?.result as string;
-                setProofPhoto(base64);
+                // AUTOMATIC COMPRESSION: Ensures photo document stays well under 1MB
+                const compressed = await compressImage(base64);
+                setProofPhoto(compressed);
             };
             reader.readAsDataURL(file);
         }
@@ -369,7 +371,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                 "Quarter": event.quarter || "N/A",
                 "Marketing Program": event.eventName,
                 "Event Date": dateStr,
-                "Doctor Name": `Dr. {event.doctorFirstName} {event.doctorLastName}`,
+                "Doctor Name": `Dr. ${event.doctorFirstName} ${event.doctorLastName}`,
                 "Enrollment": event.isListed ? "Masterlist" : "Guest",
                 "Attendance": event.attendanceStatus === 'attended' ? 'ATTENDED' : 'NO-SHOW'
             };
@@ -572,7 +574,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                             onClick={() => toggleGroup(gid)}
                                                             className="p-0 h-auto hover:bg-transparent text-primary flex items-center gap-2"
                                                         >
-                                                            {isGroup ? `${group.length} Doctors Invited` : `Dr. {firstEvent.doctorFirstName} {firstEvent.doctorLastName}`}
+                                                            {isGroup ? `${group.length} Doctors Invited` : `Dr. ${firstEvent.doctorFirstName} ${firstEvent.doctorLastName}`}
                                                             {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                                                         </Button>
                                                     </div>
@@ -593,7 +595,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                             <div className="flex justify-center">
                                                                 <div 
                                                                     className="w-10 h-10 rounded border-2 border-primary/20 overflow-hidden relative group cursor-pointer hover:ring-2 hover:ring-primary transition-all"
-                                                                    onClick={() => setPreviewImage({ src: groupPhoto, title: `Group Proof: {firstEvent.eventName}` })}
+                                                                    onClick={() => setPreviewImage({ src: groupPhoto, title: `Group Proof: ${firstEvent.eventName}` })}
                                                                 >
                                                                     <Image src={groupPhoto} alt="Proof" fill className="object-cover" />
                                                                     <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -702,7 +704,7 @@ export function MarketingEventsView({ userId, readOnly = false, pmrName: propPmr
                                                 )}>
                                                     <Check className="h-3 w-3" strokeWidth={3} />
                                                 </div>
-                                                <span className="font-bold text-sm">Dr. {event.doctorFirstName} {event.doctorLastName}</span>
+                                                <span className="font-bold text-sm">Dr. ${event.doctorFirstName} ${event.doctorLastName}</span>
                                             </div>
                                             <Badge variant={status === 'attended' ? "default" : "outline"} className="text-[10px]">
                                                 {status === 'attended' ? "Present" : "No-Show"}
@@ -822,7 +824,7 @@ function AttendeeItem({ event, activeTab, onPreview }: { event: MarketingEvent, 
         <div className="flex items-center justify-between p-3 rounded-lg bg-background border shadow-sm">
             <div className="flex items-center gap-2 truncate">
                 <div className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
-                <span className="text-sm font-bold truncate">Dr. {event.doctorFirstName} {event.doctorLastName}</span>
+                <span className="text-sm font-bold truncate">Dr. ${event.doctorFirstName} ${event.doctorLastName}</span>
             </div>
             <div className="flex items-center gap-2">
                 {activeTab === 'completed' && (
@@ -832,7 +834,7 @@ function AttendeeItem({ event, activeTab, onPreview }: { event: MarketingEvent, 
                                 variant="ghost" 
                                 size="sm" 
                                 className="h-6 w-6 p-0 text-primary hover:bg-primary/10"
-                                onClick={() => onPreview({ src: proofUrl, title: `Proof: Dr. {event.lastName}` })}
+                                onClick={() => onPreview({ src: proofUrl, title: `Proof: Dr. ${event.lastName}` })}
                             >
                                 <Camera size={14} />
                             </Button>

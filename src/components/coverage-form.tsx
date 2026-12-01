@@ -8,7 +8,7 @@ import { Save, Camera, Trash2, X, Edit, PlusCircle, Calendar as CalendarIcon, Lo
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react"
 import Image from "next/image"
 
-import { cn, parseAnyDate, getWeekFridayDeadline } from "@/lib/utils"
+import { cn, parseAnyDate, getWeekFridayDeadline, compressImage } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
   Form,
@@ -344,7 +344,9 @@ export function CoverageForm({
       const reader = new FileReader();
       reader.onload = async (e) => {
         const dataUrl = e.target?.result as string;
-        form.setValue('photos', [dataUrl], { shouldValidate: true });
+        // AUTOMATIC COMPRESSION: Ensures photo document stays well under 1MB
+        const compressed = await compressImage(dataUrl);
+        form.setValue('photos', [compressed], { shouldValidate: true });
         form.setValue('signature', null);
         setProofMethod('photo');
       };
@@ -540,9 +542,6 @@ export function CoverageForm({
     return cleaned;
   };
 
-  /**
-   * RELIABILITY UPDATE: onSubmit now awaits confirmation and has strict submit locking.
-   */
   async function onSubmit(values: z.infer<typeof formSchema>) {
     if (isSubmitting) return;
     setIsSubmitting(true);
@@ -629,7 +628,6 @@ export function CoverageForm({
       }
       
       const { plannedDoctorId: _pId, ...restOfValues } = sanitizedPayload;
-      // CRITICAL: We await the confirmation before resetting or navigating
       const savedOnline = await onSave(restOfValues as any);
       
       resetForm();

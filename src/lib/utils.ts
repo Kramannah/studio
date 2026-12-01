@@ -209,3 +209,49 @@ export function isSimilarString(a: string, b: string, threshold = 0.85): boolean
   const similarity = 1 - distance / Math.max(sa.length, sb.length);
   return similarity >= threshold;
 }
+
+/**
+ * Compresses an image from a Data URL.
+ * Returns a new Data URL with reduced dimensions and quality.
+ * This ensures photos fit within Firestore's 1MB limit.
+ */
+export async function compressImage(dataUrl: string, maxWidth = 1000, quality = 0.7): Promise<string> {
+    if (typeof window === 'undefined') return dataUrl;
+    
+    return new Promise((resolve, reject) => {
+        const img = new (window as any).Image();
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let width = img.width;
+            let height = img.height;
+
+            // Maintain aspect ratio while resizing
+            if (width > height) {
+                if (width > maxWidth) {
+                    height *= maxWidth / width;
+                    width = maxWidth;
+                }
+            } else {
+                if (height > maxWidth) {
+                    width *= maxWidth / height;
+                    height = maxWidth;
+                }
+            }
+
+            canvas.width = width;
+            canvas.height = height;
+
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+                resolve(dataUrl); // Fallback to original if context fails
+                return;
+            }
+
+            ctx.drawImage(img, 0, 0, width, height);
+            // Convert to JPEG for significant file size reduction
+            resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = () => resolve(dataUrl); // Fallback to original on error
+        img.src = dataUrl;
+    });
+}
