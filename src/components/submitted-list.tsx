@@ -155,6 +155,36 @@ const EntryRow = ({
         }
     }, [entry, onPreview, isFetchingProof]);
 
+    const handleEditClick = useCallback(async () => {
+        if (!isEditable || isFetchingProof) return;
+        
+        let fullEntry = { ...entry };
+        
+        // CRITICAL: Fetch proofs before opening the edit form to ensure signatures/photos aren't lost
+        if (!entry.photos?.length && !entry.signature && db) {
+            setIsFetchingProof(true);
+            try {
+                const proofDocRef = doc(db, "coverageEntries", entry.id, "proofs", "data");
+                const snap = await getDoc(proofDocRef);
+                if (snap.exists()) {
+                    const data = snap.data();
+                    fullEntry = {
+                        ...fullEntry,
+                        photos: data.photos || [],
+                        signature: data.signature || null,
+                        jointCallSignature: data.jointCallSignature || null
+                    };
+                }
+            } catch (err) {
+                console.warn("Edit proof fetch failed:", err);
+            } finally {
+                setIsFetchingProof(false);
+            }
+        }
+        
+        onEdit(fullEntry);
+    }, [entry, isEditable, isFetchingProof, onEdit]);
+
     return (
         <React.Fragment>
             <TableRow className={cn("h-20 hover:bg-muted/30 border-b", isOpen && "bg-muted/10")}>
@@ -193,7 +223,14 @@ const EntryRow = ({
                             <DropdownMenu modal={false}>
                                 <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="rounded-full"><MoreHorizontal size={18}/></Button></DropdownMenuTrigger>
                                 <DropdownMenuContent align="end" className="w-40">
-                                    <DropdownMenuItem onClick={() => onEdit(entry)} disabled={!isEditable} className="gap-2 font-bold"><Edit size={14}/> Edit Report</DropdownMenuItem>
+                                    <DropdownMenuItem 
+                                        onClick={handleEditClick} 
+                                        disabled={!isEditable || isFetchingProof} 
+                                        className="gap-2 font-bold"
+                                    >
+                                        {isFetchingProof ? <Loader2 size={14} className="animate-spin"/> : <Edit size={14}/>} 
+                                        Edit Report
+                                    </DropdownMenuItem>
                                     {!readOnly && (
                                         <DropdownMenuItem className="text-destructive focus:text-destructive gap-2 font-bold">
                                             <AlertDialogTrigger className="flex items-center gap-2 w-full"><Trash2 size={14}/> Delete</AlertDialogTrigger>
@@ -436,7 +473,7 @@ export function SubmittedList({
                         </TabsList>
                     </Tabs>
                 </div>
-                <Button variant="outline" size="sm" onClick={handleExportExcel} className="font-headline h-11 gap-2 border-2 w-full lg:w-auto rounded-xl"><Download size={16} /> Export Excel</Button>
+                <Button variant="outline" size="sm" onClick={handleExportExcel} className="font-headline h-11 gap-2 border-2 w-full lg:auto rounded-xl"><Download size={16} /> Export Excel</Button>
             </div>
         </Card>
 
