@@ -1,3 +1,4 @@
+
 "use client"
 
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -316,14 +317,11 @@ export const useOfflineSync = (
             const proofDocRef = doc(db!, "coverageEntries", entryId, "proofs", "data");
             batch.set(proofDocRef, sanitizePayload(proofData), { merge: true });
             
-            // LOCAL-FIRST OPTIMISTIC UPDATE: Update UI state immediately before committing
             setMasterEntries(prev => [optimisticEntry, ...prev.filter(e => e.id !== entryId)]);
             setSummaryEntries(prev => [optimisticEntry, ...prev.filter(e => e.id !== entryId)]);
             
-            // Initiate background commit
             batch.commit()
               .then(() => {
-                // Background refresh without awaiting to eliminate Finalizing lag
                 refreshAllData().catch(() => {});
                 if (onSyncSuccess) onSyncSuccess();
               })
@@ -336,7 +334,7 @@ export const useOfflineSync = (
               });
             
             toast({ title: "Report Saved" });
-            return true; // Return immediately to unlock UI
+            return true;
         } catch (error: any) {
             console.error("Cloud Save Failed, falling back to local storage:", error);
             saveEntryOffline(optimisticEntry);
@@ -451,7 +449,6 @@ export const useOfflineSync = (
     const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
     
     try {
-        // Optimistic UI Removal
         setMasterEntries(prev => prev.filter(e => e.id !== id));
         setSummaryEntries(prev => prev.filter(e => e.id !== id));
 
@@ -491,7 +488,6 @@ export const useOfflineSync = (
     }
     
     try {
-        // Optimistic UI Update
         const updatedEntry = { ...e, id };
         setMasterEntries(prev => prev.map(item => item.id === id ? updatedEntry : item));
         setSummaryEntries(prev => prev.map(item => item.id === id ? updatedEntry : item));
@@ -499,8 +495,13 @@ export const useOfflineSync = (
         const batch = writeBatch(db!);
         batch.update(docRef, { ...data, migrationStatus: 'optimized' });
         
-        const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
-        batch.set(proofDocRef, { photos, signature, jointCallSignature, userId: userId }, { merge: true });
+        // PRESERVATION STRATEGY: Only update the proofs sub-collection if new data was provided.
+        // This handles cases where proofs were not fetched during the "Edit" click to save time.
+        const hasNewProofs = (photos && photos.length > 0) || signature || jointCallSignature;
+        if (hasNewProofs) {
+            const proofDocRef = doc(db!, "coverageEntries", id, "proofs", "data");
+            batch.set(proofDocRef, sanitizePayload({ photos, signature, jointCallSignature, userId: userId }), { merge: true });
+        }
         
         batch.commit().then(() => {
             refreshAllData().catch(() => {});

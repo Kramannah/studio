@@ -1,3 +1,4 @@
+
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -78,6 +79,10 @@ const formSchema = z.object({
   areasForImprovement: z.string().optional(),
   isOffline: z.boolean().optional(),
 }).superRefine((data, ctx) => {
+    // SECURITY BYPASS: If editing an existing record, we do not require new proofs.
+    // Existing proofs will be preserved in the backend.
+    if (data.id) return;
+
     if (!data.signature && (!data.photos || data.photos.length === 0)) {
         ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -344,7 +349,6 @@ export function CoverageForm({
       const reader = new FileReader();
       reader.onload = async (e) => {
         const dataUrl = e.target?.result as string;
-        // AUTOMATIC COMPRESSION: Ensures photo document stays well under 1MB
         const compressed = await compressImage(dataUrl);
         form.setValue('photos', [compressed], { shouldValidate: true });
         form.setValue('signature', null);

@@ -155,35 +155,12 @@ const EntryRow = ({
         }
     }, [entry, onPreview, isFetchingProof]);
 
-    const handleEditClick = useCallback(async () => {
-        if (!isEditable || isFetchingProof) return;
-        
-        let fullEntry = { ...entry };
-        
-        // CRITICAL: Fetch proofs before opening the edit form to ensure signatures/photos aren't lost
-        if (!entry.photos?.length && !entry.signature && db) {
-            setIsFetchingProof(true);
-            try {
-                const proofDocRef = doc(db, "coverageEntries", entry.id, "proofs", "data");
-                const snap = await getDoc(proofDocRef);
-                if (snap.exists()) {
-                    const data = snap.data();
-                    fullEntry = {
-                        ...fullEntry,
-                        photos: data.photos || [],
-                        signature: data.signature || null,
-                        jointCallSignature: data.jointCallSignature || null
-                    };
-                }
-            } catch (err) {
-                console.warn("Edit proof fetch failed:", err);
-            } finally {
-                setIsFetchingProof(false);
-            }
-        }
-        
-        onEdit(fullEntry);
-    }, [entry, isEditable, isFetchingProof, onEdit]);
+    const handleEditClick = useCallback(() => {
+        if (!isEditable) return;
+        // Proceed instantly with the entry data available in the list.
+        //useOfflineSync will ensure proofs are not lost during update.
+        onEdit(entry);
+    }, [entry, isEditable, onEdit]);
 
     return (
         <React.Fragment>
@@ -225,10 +202,10 @@ const EntryRow = ({
                                 <DropdownMenuContent align="end" className="w-40">
                                     <DropdownMenuItem 
                                         onClick={handleEditClick} 
-                                        disabled={!isEditable || isFetchingProof} 
+                                        disabled={!isEditable} 
                                         className="gap-2 font-bold"
                                     >
-                                        {isFetchingProof ? <Loader2 size={14} className="animate-spin"/> : <Edit size={14}/>} 
+                                        <Edit size={14}/> 
                                         Edit Report
                                     </DropdownMenuItem>
                                     {!readOnly && (
